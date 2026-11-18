@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>AI Chatbot · Admin</title>
+<style>
+  :root{--bg:#f5f6fa;--card:#fff;--line:#e5e7eb;--text:#111827;--muted:#6b7280;--brand:#4f46e5;--bad:#dc2626;--ok:#16a34a}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  [hidden]{display:none!important}
+  header{background:#111827;color:#fff;padding:12px 20px;display:flex;align-items:center;gap:14px}
+  header b{font-size:16px} header .sp{flex:1} header small{opacity:.7}
+  main{max-width:1200px;margin:0 auto;padding:18px;display:grid;grid-template-columns:280px 1fr;gap:16px}
+  @media(max-width:900px){main{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+  h2{font-size:15px;margin:0 0 10px} h3{font-size:13px;margin:14px 0 6px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+  button{font:inherit;border:0;border-radius:8px;padding:7px 12px;background:var(--brand);color:#fff;cursor:pointer;font-weight:600}
+  button.ghost{background:transparent;color:var(--text);border:1px solid var(--line);font-weight:500} button.sm{padding:3px 9px;font-size:12px}
+  button.danger{color:var(--bad)} button:disabled{opacity:.5}
+  input,textarea,select{font:inherit;width:100%;border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:#fff;color:var(--text)}
+  textarea{min-height:90px;resize:vertical} label{display:block;font-size:12.5px;color:var(--muted);margin:8px 0 3px}
+  .row{display:flex;gap:8px;align-items:center} .row>*{flex:1} .row>.no{flex:0 0 auto}
+  .plist button{display:block;width:100%;text-align:left;background:transparent;color:var(--text);border:1px solid transparent;font-weight:500;margin-bottom:4px}
+  .plist button.active{background:#eef2ff;border-color:#c7d2fe}
+  .plist small{color:var(--muted);display:block;font-weight:400}
+  table{width:100%;border-collapse:collapse;font-size:13px} th{text-align:left;color:var(--muted);font-weight:500;border-bottom:1px solid var(--line);padding:6px}
+  td{border-bottom:1px solid #f1f2f4;padding:7px 6px;vertical-align:top} td.prev{color:var(--muted);max-width:420px}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:-4px 0 12px}
+  .tabs button{background:none;color:var(--muted);border-radius:0;border-bottom:2px solid transparent;font-weight:500}
+  .tabs button.active{color:var(--text);border-bottom-color:var(--brand)}
+  pre,code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px} pre{background:#111827;color:#e5e7eb;padding:10px;border-radius:8px;overflow:auto;white-space:pre-wrap}
+  .pill{display:inline-block;font-size:11px;padding:1px 7px;border-radius:99px;background:#eef2ff;color:#3730a3} .pill.off{background:#fee2e2;color:#991b1b}
+  .stats{display:flex;gap:18px;flex-wrap:wrap} .stats div b{display:block;font-size:20px}
+  .toast{position:fixed;bottom:18px;right:18px;background:#111827;color:#fff;padding:10px 14px;border-radius:10px}
+  .ans{background:#f9fafb;border:1px solid var(--line);border-radius:8px;padding:10px;white-space:pre-wrap}
+  .login{max-width:380px;margin:12vh auto}
+</style>
+</head>
+<body>
+<section id="login" class="login card" hidden>
+  <h2>AI Chatbot admin</h2>
+  <label>Admin token</label><input id="tok" type="password" autocomplete="current-password" placeholder="ADMIN_TOKEN from the server">
+  <p class="row"><button id="loginBtn">Sign in</button></p><p id="loginErr" style="color:var(--bad)"></p>
+</section>
+
+<div id="app" hidden>
+<header><b>🤖 AI Chatbot</b><small id="prov"></small><span class="sp"></span><a href="/demo" target="_blank" style="color:#c7d2fe">Demo page</a><button class="ghost sm" id="logout" style="color:#fff">Sign out</button></header>
+<main>
+  <aside>
+    <div class="card"><div class="stats" id="stats"></div></div>
+    <div class="card">
+      <div class="row"><h2>Products</h2><button class="sm no" id="newProdBtn">+ New</button></div>
+      <div class="plist" id="plist"></div>
+    </div>
+  </aside>
+
+  <section>
+    <div class="card" id="newProd" hidden>
+      <h2>New product</h2>
+      <div class="row"><div><label>Slug (id, e.g. acme)</label><input id="np_slug"></div><div><label>Name</label><input id="np_name"></div></div>
+      <label>Short description (always given to the AI)</label><textarea id="np_desc" style="min-height:60px"></textarea>
+      <label>Allowed websites (comma separated, e.g. https://acme.example.org, *.acme.example.org — empty = any)</label><input id="np_origins">
+      <p class="row"><button id="np_save" class="no">Create</button><button class="ghost no" id="np_cancel">Cancel</button></p>
+      <div id="np_result"></div>
+    </div>
+
+    <div id="detail" hidden>
+      <div class="card">
+        <div class="row"><h2 id="d_title"></h2><span class="no" id="d_state"></span></div>
+        <div class="tabs" id="dtabs">
+          <button data-t="knowledge" class="active">Knowledge</button><button data-t="test">Test</button>
+          <button data-t="questions">Questions</button><button data-t="settings">Settings</button><button data-t="embed">Integrate</button>
+        </div>
+
+        <div data-pane="knowledge">
+          <div class="row"><input id="k_q" placeholder="Search knowledge…"><button class="ghost no" id="k_add">+ Add</button><button class="ghost no" id="k_bulk">Bulk import</button></div>
+          <div class="card" id="k_form" hidden style="margin-top:12px">
+            <input type="hidden" id="k_id">
+            <div class="row"><div><label>Title</label><input id="k_title"></div><div class="no" style="width:120px"><label>Priority (0-9)</label><input id="k_pri" type="number" min="0" max="9" value="0"></div></div>
+            <label>Content (long text is split automatically)</label><textarea id="k_content" style="min-height:160px"></textarea>
+            <div class="row"><div><label>Tags / synonyms (help search)</label><input id="k_tags" placeholder="price, fees, cost, plan"></div><div><label>Source (optional)</label><input id="k_src"></div></div>
+            <p class="row"><button class="no" id="k_save">Save</button><button class="ghost no" id="k_cancel">Cancel</button></p>
+            <small style="color:var(--muted)">Priority ≥ 5 = always sent to the AI (use for "About", contact info, key rules).</small>
+          </div>
+          <div class="card" id="k_bulkform" hidden style="margin-top:12px">
+            <label>Paste Markdown (each "## Heading" becomes one entry) or a JSON array [{"title","content","tags","priority"}]</label>
+            <textarea id="k_bulktext" style="min-height:200px" placeholder="## Pricing&#10;The Pro plan costs ₹499/year and includes…&#10;&#10;## Refund policy&#10;Refunds within 7 days…"></textarea>
+            <p class="row"><button class="no" id="k_bulksave">Import</button><button class="ghost no" id="k_bulkcancel">Cancel</button></p>
+          </div>
+          <table style="margin-top:10px"><thead><tr><th>Title</th><th>Preview</th><th>Pri</th><th></th></tr></thead><tbody id="k_rows"></tbody></table>
+        </div>
+
+        <div data-pane="test" hidden>
+          <label>Ask a question exactly as a user would</label>
+          <div class="row"><input id="t_q" placeholder="e.g. What is included in the Pro plan?"><button class="no" id="t_go">Ask</button></div>
+          <label>Optional user context (what your backend would pass)</label><input id="t_ctx" placeholder="e.g. User plan: Free, exam: BPSC 2026">
+          <h3>Answer</h3><div class="ans" id="t_ans">—</div>
+          <h3>Knowledge rows used</h3><div id="t_used" style="color:var(--muted)">—</div>
+        </div>
+
+        <div data-pane="questions" hidden>
+          <div class="row"><label class="no" style="margin:0"><input type="checkbox" id="q_un" style="width:auto"> Only questions with no matching knowledge</label><button class="ghost sm no" id="q_reload">Reload</button></div>
+          <table style="margin-top:8px"><thead><tr><th>When</th><th>Question</th><th></th></tr></thead><tbody id="q_rows"></tbody></table>
+        </div>
+
+        <div data-pane="settings" hidden>
+          <label>Name</label><input id="s_name">
+          <label>Description (always given to the AI)</label><textarea id="s_desc" style="min-height:60px"></textarea>
+          <label>Extra instructions for the AI (tone, rules, what to avoid)</label><textarea id="s_instr" style="min-height:70px" placeholder="e.g. Always answer in Hinglish if the user writes Hindi. Never discuss competitors."></textarea>
+          <label>Welcome message</label><input id="s_welcome">
+          <label>Allowed websites (comma separated; empty = any)</label><input id="s_origins">
+          <label>Model override (optional, for the first provider)</label><input id="s_model" placeholder="leave empty for default">
+          <label><input type="checkbox" id="s_active" style="width:auto"> Active</label>
+          <p class="row"><button class="no" id="s_save">Save settings</button><span></span><button class="ghost no" id="s_rotate">Rotate keys</button><button class="ghost danger no" id="s_delete">Delete product</button></p>
+          <div id="s_keys"></div>
+        </div>
+
+        <div data-pane="embed" hidden>
+          <h3>1. Website widget (any HTML / React / Angular / WordPress)</h3><pre id="e_widget"></pre>
+          <h3>2. Inline (inside your own page element)</h3><pre id="e_inline"></pre>
+          <h3>3. From your backend (secret key, can pass user context)</h3><pre id="e_backend"></pre>
+          <p style="color:var(--muted)">Public key: <code id="e_pk"></code> — safe in browsers. The secret key (sk_…) was shown once when the product was created or keys rotated; never put it in frontend code.</p>
+        </div>
+      </div>
+    </div>
+    <div class="card" id="empty"><h2>Welcome</h2><p>Create a product, add its knowledge (FAQs, features, pricing, policies), test it, then paste the widget snippet into your site.</p></div>
+  </section>
+</main>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+const $ = s => document.querySelector(s);
+let TOKEN = sessionStorage.getItem('aic_admin') || '';
+let products = [], cur = null;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(m, ms = 2500) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms); }
+async function api(path, opts = {}) {
+  const r = await fetch('/admin/api' + path, { ...opts, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + TOKEN }, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { logout('Wrong token'); throw new Error('unauthorized'); }
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function logout(msg) { TOKEN = ''; sessionStorage.removeItem('aic_admin'); $('#app').hidden = true; $('#login').hidden = false; $('#loginErr').textContent = msg || ''; }
+$('#logout').onclick = () => logout();
+$('#loginBtn').onclick = async () => { TOKEN = $('#tok').value.trim(); try { await boot(); sessionStorage.setItem('aic_admin', TOKEN); $('#tok').value = ''; } catch (e) { if (e.message !== 'unauthorized') $('#loginErr').textContent = e.message; } };
+$('#tok').onkeydown = e => { if (e.key === 'Enter') $('#loginBtn').click(); };
+
+async function boot() {
+  const s = await api('/stats');
+  $('#login').hidden = true; $('#app').hidden = false;
+  $('#stats').innerHTML = `<div><b>${s.products}</b>products</div><div><b>${s.knowledge_rows}</b>knowledge rows</div><div><b>${s.questions_24h}</b>questions 24h</div><div><b style="color:${s.unanswered_24h ? 'var(--bad)' : 'inherit'}">${s.unanswered_24h}</b>unanswered 24h</div>`;
+  $('#prov').textContent = 'LLM: ' + (s.providers.map(p => p.name + (p.coolingDownSec ? ` (cooling ${p.coolingDownSec}s)` : '')).join(' → ') || 'none configured!');
+  await loadProducts();
+}
+async function loadProducts() {
+  products = await api('/products');
+  $('#plist').innerHTML = products.map(p => `<button data-slug="${esc(p.slug)}" class="${cur && cur.slug === p.slug ? 'active' : ''}">${esc(p.name)} ${p.active ? '' : '<span class="pill off">off</span>'}<small>${esc(p.slug)} · ${p.knowledge_count} rows · ${p.questions_24h} q/24h</small></button>`).join('') || '<small style="color:var(--muted)">No products yet</small>';
+}
+$('#plist').onclick = e => { const b = e.target.closest('[data-slug]'); if (b) openProduct(b.dataset.slug); };
+
+// ---- new product ----
+$('#newProdBtn').onclick = () => { $('#newProd').hidden = false; $('#np_result').innerHTML = ''; $('#np_slug').focus(); };
+$('#np_cancel').onclick = () => $('#newProd').hidden = true;
+$('#np_save').onclick = async () => {
+  try {
+    const r = await api('/products', { method: 'POST', body: { slug: $('#np_slug').value.trim(), name: $('#np_name').value.trim(), description: $('#np_desc').value, allowed_origins: $('#np_origins').value } });
+    $('#np_result').innerHTML = keysBox(r);
+    await loadProducts(); toast('Product created');
+  } catch (e) { toast(e.message, 4000); }
+};
+function keysBox(r) { return `<div class="card" style="background:#fffbeb;border-color:#fcd34d"><b>Keys — copy the secret key now, it won't be shown again</b><br>Public key (for the widget): <code>${esc(r.publicKey)}</code><br>Secret key (backends only): <code>${esc(r.secretKey)}</code></div>`; }
+
+// ---- product detail ----
+async function openProduct(slug) {
+  cur = await api('/products/' + slug);
+  $('#empty').hidden = true; $('#newProd').hidden = true; $('#detail').hidden = false;
+  $('#d_title').textContent = cur.name;
+  $('#d_state').innerHTML = cur.active ? '<span class="pill">active</span>' : '<span class="pill off">inactive</span>';
+  $('#s_name').value = cur.name; $('#s_desc').value = cur.description || ''; $('#s_instr').value = cur.instructions || '';
+  $('#s_welcome').value = cur.welcome_message || ''; $('#s_origins').value = cur.allowed_origins || ''; $('#s_model').value = cur.model || ''; $('#s_active').checked = !!cur.active; $('#s_keys').innerHTML = '';
+  const host = location.origin;
+  $('#e_pk').textContent = cur.public_key;
+  $('#e_widget').textContent = `<script src="${host}/widget.js"\n        data-key="${cur.public_key}"\n        data-title="${cur.name} Help"\n        data-color="#4f46e5"\n        defer><\/script>`;
+  $('#e_inline').textContent = `<div id="help-chat" style="height:560px"></div>\n<script src="${host}/widget.js" data-key="${cur.public_key}" data-target="#help-chat" defer><\/script>`;
+  $('#e_backend').textContent = `curl -X POST ${host}/v1/chat \\\n  -H "Authorization: Bearer sk_YOUR_SECRET" -H "Content-Type: application/json" \\\n  -d '{"product":"${cur.slug}","message":"How do I reset my password?","stream":false,\n       "userRef":"user-123","context":"Plan: Pro, valid till 2027-01-01"}'`;
+  await loadProducts(); showTab('knowledge');
+}
+function showTab(t) {
+  document.querySelectorAll('#dtabs button').forEach(b => b.classList.toggle('active', b.dataset.t === t));
+  document.querySelectorAll('[data-pane]').forEach(p => p.hidden = p.dataset.pane !== t);
+  if (t === 'knowledge') loadKnowledge(); if (t === 'questions') loadQuestions();
+}
+$('#dtabs').onclick = e => { const b = e.target.closest('button'); if (b) showTab(b.dataset.t); };
+
+// ---- knowledge ----
+let kTimer;
+$('#k_q').oninput = () => { clearTimeout(kTimer); kTimer = setTimeout(loadKnowledge, 250); };
+async function loadKnowledge() {
+  const q = $('#k_q').value.trim();
+  const rows = await api(`/products/${cur.slug}/knowledge${q ? '?q=' + encodeURIComponent(q) : ''}`);
+  $('#k_rows').innerHTML = rows.map(r => `<tr><td><b>${esc(r.title)}</b>${r.active ? '' : ' <span class="pill off">off</span>'}<br><small style="color:var(--muted)">${esc(r.tags || '')}</small></td><td class="prev">${esc(r.preview)}${r.chars > 300 ? '…' : ''}</td><td>${r.priority}</td>
+    <td style="white-space:nowrap"><button class="ghost sm" data-edit="${r.id}">Edit</button> <button class="ghost sm danger" data-del="${r.id}">Delete</button></td></tr>`).join('') || '<tr><td colspan="4" style="color:var(--muted)">No knowledge yet — click "+ Add" or "Bulk import".</td></tr>';
+}
+$('#k_add').onclick = () => { $('#k_id').value = ''; ['#k_title', '#k_content', '#k_tags', '#k_src'].forEach(s => $(s).value = ''); $('#k_pri').value = 0; $('#k_form').hidden = false; $('#k_bulkform').hidden = true; $('#k_title').focus(); };
+$('#k_cancel').onclick = () => $('#k_form').hidden = true;
+$('#k_save').onclick = async () => {
+  const body = { title: $('#k_title').value, content: $('#k_content').value, tags: $('#k_tags').value, source: $('#k_src').value, priority: +$('#k_pri').value };
+  try {
+    if ($('#k_id').value) await api('/knowledge/' + $('#k_id').value, { method: 'PUT', body });
+    else await api(`/products/${cur.slug}/knowledge`, { method: 'POST', body });
+    $('#k_form').hidden = true; toast('Saved'); loadKnowledge(); loadProducts();
+  } catch (e) { toast(e.message, 4000); }
+};
+$('#k_rows').onclick = async e => {
+  const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]');
+  if (ed) {
+    const r = await api('/knowledge/' + ed.dataset.edit);
+    $('#k_id').value = r.id; $('#k_title').value = r.title; $('#k_content').value = r.content; $('#k_tags').value = r.tags || ''; $('#k_src').value = r.source || ''; $('#k_pri').value = r.priority;
+    $('#k_form').hidden = false; $('#k_bulkform').hidden = true; $('#k_title').focus();
+  }
+  if (del) {
+    if (!del.dataset.armed) { del.dataset.armed = 1; del.textContent = 'Sure?'; setTimeout(() => { delete del.dataset.armed; del.textContent = 'Delete'; }, 3000); return; }
+    await api('/knowledge/' + del.dataset.del, { method: 'DELETE' }); toast('Deleted'); loadKnowledge(); loadProducts();
+  }
+};
+$('#k_bulk').onclick = () => { $('#k_bulkform').hidden = false; $('#k_form').hidden = true; $('#k_bulktext').focus(); };
+$('#k_bulkcancel').onclick = () => $('#k_bulkform').hidden = true;
+$('#k_bulksave').onclick = async () => {
+  const txt = $('#k_bulktext').value.trim(); if (!txt) return;
+  let items;
+  if (txt.startsWith('[')) { try { items = JSON.parse(txt); } catch (e) { return toast('Invalid JSON: ' + e.message, 4000); } }
+  else {
+    items = []; let cur2 = null;
+    for (const line of txt.split('\n')) {
+      const h = line.match(/^#{1,3}\s+(.+)/);
+      if (h) { if (cur2 && cur2.content.trim()) items.push(cur2); cur2 = { title: h[1].trim(), content: '' }; }
+      else if (cur2) cur2.content += line + '\n';
+      else { cur2 = { title: 'General', content: line + '\n' }; }
+    }
+    if (cur2 && cur2.content.trim()) items.push(cur2);
+  }
+  try { const r = await api(`/products/${cur.slug}/knowledge`, { method: 'POST', body: { items } }); toast(`Imported ${r.created} rows`); $('#k_bulkform').hidden = true; $('#k_bulktext').value = ''; loadKnowledge(); loadProducts(); }
+  catch (e) { toast(e.message, 4000); }
+};
+
+// ---- test ----
+$('#t_go').onclick = async () => {
+  const q = $('#t_q').value.trim(); if (!q) return;
+  $('#t_ans').textContent = 'Thinking…'; $('#t_used').textContent = '…'; $('#t_go').disabled = true;
+  try {
+    const r = await api(`/products/${cur.slug}/test`, { method: 'POST', body: { message: q, context: $('#t_ctx').value } });
+    $('#t_ans').textContent = r.answer;
+    $('#t_used').innerHTML = (r.retrieved.map(k => `#${k.id} ${esc(k.title)} ${k.pinned ? '<span class="pill">always</span>' : '(score ' + k.score.toFixed(2) + ')'}`).join('<br>') || '<b style="color:var(--bad)">No matching knowledge — add some for this topic.</b>')
+      + `<br><small>${esc(r.provider)} · ${esc(r.model)} · ${r.latencyMs} ms</small>`;
+  } catch (e) { $('#t_ans').textContent = 'Error: ' + e.message; $('#t_used').textContent = ''; }
+  $('#t_go').disabled = false;
+};
+$('#t_q').onkeydown = e => { if (e.key === 'Enter') $('#t_go').click(); };
+
+// ---- questions ----
+$('#q_un').onchange = loadQuestions; $('#q_reload').onclick = loadQuestions;
+async function loadQuestions() {
+  const rows = await api(`/products/${cur.slug}/questions?limit=200${$('#q_un').checked ? '&unanswered=1' : ''}`);
+  $('#q_rows').innerHTML = rows.map(r => `<tr><td style="white-space:nowrap;color:var(--muted)">${new Date(r.created_at).toLocaleString()}</td><td>${esc(r.content)} ${r.no_context ? '<span class="pill off">no knowledge</span>' : ''}</td>
+    <td><button class="ghost sm" data-add="${esc(r.content)}">Add answer</button></td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--muted)">No questions yet.</td></tr>';
+}
+$('#q_rows').onclick = e => { const b = e.target.closest('[data-add]'); if (!b) return; showTab('knowledge'); $('#k_add').click(); $('#k_title').value = b.dataset.add; $('#k_content').focus(); };
+
+// ---- settings ----
+$('#s_save').onclick = async () => {
+  try { await api('/products/' + cur.slug, { method: 'PUT', body: { name: $('#s_name').value, description: $('#s_desc').value, instructions: $('#s_instr').value, welcome_message: $('#s_welcome').value, allowed_origins: $('#s_origins').value, model: $('#s_model').value, active: $('#s_active').checked } }); toast('Settings saved'); openProduct(cur.slug); }
+  catch (e) { toast(e.message, 4000); }
+};
+$('#s_rotate').onclick = async e => {
+  const b = e.target; if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Click again to rotate'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Rotate keys'; }, 3000); return; }
+  const r = await api(`/products/${cur.slug}/rotate-keys`, { method: 'POST' }); $('#s_keys').innerHTML = keysBox(r); toast('Keys rotated'); cur.public_key = r.publicKey;
+};
+$('#s_delete').onclick = async e => {
+  const b = e.target; if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Click again: deletes product + all knowledge + chats'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Delete product'; }, 4000); return; }
+  await api('/products/' + cur.slug, { method: 'DELETE' }); toast('Deleted'); cur = null; $('#detail').hidden = true; $('#empty').hidden = false; loadProducts();
+};
+
+if (TOKEN) boot().catch(() => logout()); else logout();
+</script>
+</body>
+</html>

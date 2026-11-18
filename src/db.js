@@ -1,0 +1,91 @@
+'use strict';
+const mysql = require('mysql2/promise');
+const cfg = require('./config');
+
+const pool = mysql.createPool({
+  ...cfg.db,
+  waitForConnections: true,
+  connectionLimit: 5,
+  charset: 'utf8mb4',
+  timezone: 'Z',
+  supportBigNumbers: true,
+});
+
+// Schema is created/updated automatically on startup (idempotent).
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS products (
+     id INT AUTO_INCREMENT PRIMARY KEY,
+     slug VARCHAR(64) NOT NULL UNIQUE,
+     name VARCHAR(150) NOT NULL,
+     description TEXT NULL,
+     instructions TEXT NULL,
+     welcome_message VARCHAR(500) NULL,
+     public_key VARCHAR(64) NOT NULL UNIQUE,
+     secret_key_hash CHAR(64) NOT NULL,
+     allowed_origins TEXT NULL,
+     model VARCHAR(120) NULL,
+     active TINYINT(1) NOT NULL DEFAULT 1,
+     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS knowledge (
+     id INT AUTO_INCREMENT PRIMARY KEY,
+     product_id INT NOT NULL,
+     title VARCHAR(255) NOT NULL,
+     content MEDIUMTEXT NOT NULL,
+     tags VARCHAR(500) NULL,
+     source VARCHAR(255) NULL,
+     priority TINYINT NOT NULL DEFAULT 0,
+     active TINYINT(1) NOT NULL DEFAULT 1,
+     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+     KEY idx_product (product_id, active),
+     FULLTEXT KEY ft_knowledge (title, content, tags),
+     CONSTRAINT fk_knowledge_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS chat_sessions (
+     id CHAR(36) PRIMARY KEY,
+     product_id INT NOT NULL,
+     user_ref VARCHAR(120) NULL,
+     ip_hash CHAR(16) NULL,
+     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     last_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     KEY idx_product_time (product_id, created_at),
+     CONSTRAINT fk_session_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS chat_messages (
+     id BIGINT AUTO_INCREMENT PRIMARY KEY,
+     session_id CHAR(36) NOT NULL,
+     product_id INT NOT NULL,
+     role ENUM('user','assistant') NOT NULL,
+     content TEXT NOT NULL,
+     sources VARCHAR(255) NULL,
+     no_context TINYINT(1) NOT NULL DEFAULT 0,
+     provider VARCHAR(40) NULL,
+     latency_ms INT NULL,
+     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     KEY idx_session (session_id, id),
+     KEY idx_product_time (product_id, created_at),
+     CONSTRAINT fk_msg_session FOREIGN KEY (session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+];
+
+async function migrate() {
+  for (const sql of SCHEMA) await pool.query(sql);
+}
+
+async function waitForDb(tries = 30) {
+  for (let i = 1; i <= tries; i++) {
+    try { await pool.query('SELECT 1'); return; }
+    catch (e) {
+      if (i === tries) throw e;
+      console.log(`DB not ready (${e.code || e.message}), retry ${i}/${tries}`);
+      await new Promise(r => setTimeout(r, 2000));
+    }
+  }
+}
+
+module.exports = { pool, migrate, waitForDb, SCHEMA };

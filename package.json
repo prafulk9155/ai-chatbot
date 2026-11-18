@@ -1,0 +1,17 @@
+{
+  "name": "ai-chatbot",
+  "version": "1.0.0",
+  "description": "Multi-product AI chatbot: answers from your own product knowledge in MariaDB/MySQL, Cerebras-first LLM chain, embeddable widget",
+  "main": "src/server.js",
+  "type": "commonjs",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node test/smoke.js"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "mysql2": "^3.11.0"
+  }
+}
