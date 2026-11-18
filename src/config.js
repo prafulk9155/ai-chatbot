@@ -7,7 +7,7 @@ const int = (v, d) => (v === undefined || v === '' ? d : parseInt(v, 10));
 // OpenAI-compatible providers. Order = fallback order (LLM_PROVIDERS).
 // Each needs <NAME>_API_KEY; <NAME>_MODEL / <NAME>_BASE_URL override the defaults.
 const PRESETS = {
-  cerebras:   { baseUrl: 'https://api.cerebras.ai/v1',                                model: 'gpt-oss-120b' },
+  cerebras:   { baseUrl: 'https://api.cerebras.ai/v1',                                model: 'gpt-oss-120b', reasoningEffort: 'low', maxTokensParam: 'max_completion_tokens' },
   groq:       { baseUrl: 'https://api.groq.com/openai/v1',                            model: 'llama-3.3-70b-versatile' },
   gemini:     { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',   model: 'gemini-2.5-flash' },
   openrouter: { baseUrl: 'https://openrouter.ai/api/v1',                              model: 'meta-llama/llama-3.3-70b-instruct:free' },
@@ -27,6 +27,11 @@ function providers() {
       apiKey: env[`${up}_API_KEY`] || '',
       model: env[`${up}_MODEL`] || p.model,
       noKey: !!p.noKey,
+      // reasoning models (gpt-oss, qwen-3 thinking…): low effort = faster, leaves tokens for the answer. Set to "none" to omit.
+      reasoningEffort: (env[`${up}_REASONING_EFFORT`] ?? p.reasoningEffort ?? '').replace(/^none$/, ''),
+      maxTokens: env[`${up}_MAX_TOKENS`] ? parseInt(env[`${up}_MAX_TOKENS`], 10) : null,
+      maxTokensParam: env[`${up}_MAX_TOKENS_PARAM`] || p.maxTokensParam || 'max_tokens',
+      temperature: env[`${up}_TEMPERATURE`] !== undefined ? parseFloat(env[`${up}_TEMPERATURE`]) : null,
     };
   }).filter(p => p.baseUrl && p.model && (p.apiKey || p.noKey));
 }
@@ -47,7 +52,7 @@ module.exports = {
 
   llm: {
     providers: providers(),
-    maxTokens: int(env.LLM_MAX_TOKENS, 800),
+    maxTokens: int(env.LLM_MAX_TOKENS, 2048), // includes reasoning tokens on reasoning models
     temperature: parseFloat(env.LLM_TEMPERATURE || '0.2'),
     timeoutMs: int(env.LLM_TIMEOUT_MS, 30000),
   },

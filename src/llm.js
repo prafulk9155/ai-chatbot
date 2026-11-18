@@ -45,8 +45,9 @@ async function streamChat(messages, { model, onToken = () => {}, signal } = {}) 
           model: useModel,
           messages,
           stream: true,
-          max_tokens: cfg.llm.maxTokens,
-          temperature: cfg.llm.temperature,
+          [p.maxTokensParam]: p.maxTokens || cfg.llm.maxTokens,
+          temperature: p.temperature ?? cfg.llm.temperature,
+          ...(p.reasoningEffort ? { reasoning_effort: p.reasoningEffort } : {}),
         }),
       });
       if (!res.ok) {

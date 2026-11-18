@@ -94,6 +94,9 @@ GROQ_API_KEY=gsk_…
 GEMINI_API_KEY=…
 ```
 - Defaults: `cerebras: gpt-oss-120b`, `groq: llama-3.3-70b-versatile`, `gemini: gemini-2.5-flash`. Override with `<NAME>_MODEL`.
+- **Reasoning models** (`gpt-oss-120b` on Cerebras) think before answering and those tokens count toward the
+  limit. The Cerebras preset sends `reasoning_effort: "low"` and `max_completion_tokens: 2048`, which is fast and leaves room for the
+  answer. Override per provider with `<NAME>_REASONING_EFFORT` (`low|medium|high|none`), `<NAME>_MAX_TOKENS` and `<NAME>_TEMPERATURE`.
 - Free tiers and model names change often. If a model is retired, change `<NAME>_MODEL`; no code change is needed.
 - `ollama` works too (e.g. on a PC exposed through Cloudflare Tunnel) as an unlimited last fallback.
 
