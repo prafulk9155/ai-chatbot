@@ -24,6 +24,18 @@ Website widget / your backend ──▶ /v1/chat ──▶ find product ──�
                                                                   streamed answer (SSE) ──▶ user
 ```
 
+## Preview
+
+The chat widget on a sample website:
+
+![The widget answers questions about pricing and refunds](docs/images/widget.png)
+
+| Admin: knowledge | Admin: test console, with the rows used for the answer |
+| --- | --- |
+| ![Knowledge rows of a product](docs/images/admin-knowledge.png) | ![Test console](docs/images/admin-test.png) |
+
+"Acme Notes" is a made-up product, and the replies in these screenshots come from a scripted test model.
+
 ## Quick start (local)
 ```bash
 cp .env.example .env            # set DB_*, ADMIN_TOKEN, CEREBRAS_API_KEY
