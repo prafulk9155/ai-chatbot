@@ -22,8 +22,9 @@ public/
   widget.js     embeddable chat (Shadow DOM, streaming, safe Markdown)
   admin.html    admin UI
   demo.html     try the widget with any public key
-deploy/install.sh   one-command install/update on the Oracle micro stack
-test/smoke.js       end-to-end test (20 checks)
+deploy/install.sh   one-command install/update on a Docker Compose + Caddy server
+test/smoke.js       end-to-end test
+test/mock-llm.js    scripted LLM server, so the tests need no API key
 ```
 
 ## 3. Database schema
@@ -41,7 +42,7 @@ Deleting a product **cascades** to its knowledge, sessions and messages.
    and the secret is hashed and compared in constant time.
 2. **Check the website.** For public keys, the browser's `Origin` must match `allowed_origins`
    (exact `https://site.com` or wildcard `*.site.com`; empty means any site).
-3. **Rate limits** (in memory, sliding window): per visitor IP and product (12/min, 150/day), and per product overall
+3. **Rate limits** (in memory, fixed window): per visitor IP and product (12/min, 150/day), and per product overall
    (3000/day, which protects your LLM quota). Backend calls get 10× the per-visitor limits.
 4. **Session and history.** It continues the session if a valid `sessionId` was sent, otherwise creates one, and loads the last 6 turns.
 5. **Retrieval** (`retrieval.js`):

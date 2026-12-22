@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Install / update ai-chatbot on the Oracle "micro" stack (/opt/micro, MariaDB service "mysql", Caddy).
+# Install / update ai-chatbot on a server that runs Docker Compose in /opt/micro with MariaDB (service "mysql") and Caddy.
 # Safe to re-run: keeps existing secrets, pulls the newest image, restarts.
 #
 #   docker run --rm ghcr.io/prafulk9155/ai-chatbot:latest cat /app/deploy/install.sh | sudo bash
 #
 set -euo pipefail
 IMAGE=${IMAGE:-ghcr.io/prafulk9155/ai-chatbot:latest}
-IP=${IP:-203.0.113.10}
+IP=${IP:-$(curl -fsS https://api.ipify.org)}   # public IP of this server; or set CHAT_HOST=chat.your-domain.com
 HOST=${CHAT_HOST:-chat.$(echo "$IP" | tr . -).sslip.io}
 cd /opt/micro
 ENVF=chatbot.env

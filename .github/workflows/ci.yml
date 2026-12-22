@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: ai_chatbot
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    env:
+      DB_HOST: 127.0.0.1
+      DB_USER: root
+      DB_PASSWORD: root
+      DB_NAME: ai_chatbot
+      ADMIN_TOKEN: ci-only-admin-token-0123456789
+      LLM_PROVIDERS: cerebras,groq
+      CEREBRAS_API_KEY: x
+      GROQ_API_KEY: x
+      CEREBRAS_BASE_URL: http://127.0.0.1:9099/down
+      GROQ_BASE_URL: http://127.0.0.1:9099/v1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: End-to-end test
+        run: |
+          npm run mock:llm &
+          npm start &
+          for i in $(seq 30); do curl -fs http://localhost:8080/health && break; sleep 1; done
+          npm test

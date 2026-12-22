@@ -19,7 +19,7 @@ function clientIp(req) {
 }
 const ipHash = (ip) => sha256('ip:' + ip).slice(0, 16); // store a hash, never the raw IP
 
-// ---- simple in-memory sliding-window limiter (single instance is fine for this service) ----
+// ---- simple in-memory fixed-window limiter (single instance is fine for this service) ----
 const buckets = new Map();
 function hit(key, limit, windowMs) {
   const now = Date.now();

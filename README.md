@@ -1,5 +1,7 @@
 # ai-chatbot
 
+[![CI](https://github.com/prafulk9155/ai-chatbot/actions/workflows/ci.yml/badge.svg)](https://github.com/prafulk9155/ai-chatbot/actions/workflows/ci.yml)
+
 One AI chatbot service for **all your products**. Each product has its own knowledge (FAQs, features,
 pricing, policies) stored in MariaDB/MySQL. When a user asks something, the bot finds that product's
 relevant rows and answers **only from them**, streaming the reply word by word.
@@ -34,7 +36,8 @@ open http://localhost:8080/admin
 3. **Test** tab: ask questions and see which rows were used.
 4. **Integrate** tab: copy the widget snippet into your site.
 
-## Deploy (Oracle micro stack)
+## Deploy (Docker Compose + Caddy)
+For a server that already runs MariaDB (service `mysql`) and Caddy with Docker Compose in `/opt/micro`:
 ```bash
 docker run --rm ghcr.io/prafulk9155/ai-chatbot:latest cat /app/deploy/install.sh | sudo bash
 ```
@@ -59,4 +62,19 @@ use it for "About us", contact details and key rules.
 | `/admin/api/*` | `Authorization: Bearer ADMIN_TOKEN` | Products, knowledge, questions, test, stats |
 | `GET /health` | none | Liveness + DB status |
 
-Run the end-to-end test: `BASE=http://localhost:8080 ADMIN_TOKEN=… npm test`.
+## Tests
+The end-to-end test runs against a real MariaDB and a scripted LLM server, so it needs no API key:
+```bash
+npm run mock:llm &          # first provider always fails, second one answers
+LLM_PROVIDERS=cerebras,groq CEREBRAS_API_KEY=x GROQ_API_KEY=x \
+CEREBRAS_BASE_URL=http://127.0.0.1:9099/down GROQ_BASE_URL=http://127.0.0.1:9099/v1 \
+ADMIN_TOKEN=local-test-admin-token-0123456789 npm start &   # plus your DB_* settings
+ADMIN_TOKEN=local-test-admin-token-0123456789 npm test
+```
+
+## Known limits
+- Retrieval is keyword-based, so synonyms need `tags`.
+- Rate limits and provider cool-downs are in memory: run one instance.
+
+## License
+[MIT](LICENSE)
