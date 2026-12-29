@@ -136,7 +136,7 @@ Only the secret key can send `context`. Browsers (public key) can't fake who the
 
 ## 4. Feeding product details
 
-**Admin page → Knowledge.** Three ways:
+**Admin page → Knowledge.** Four ways:
 1. **+ Add**: title, content, tags (synonyms help search: `price, fees, cost`), priority.
 2. **Bulk import, Markdown**: every `## Heading` becomes one row:
    ```markdown
@@ -147,6 +147,10 @@ Only the secret key can send `context`. Browsers (public key) can't fake who the
    Refunds within 7 days …
    ```
 3. **Bulk import, JSON**: `[{"title":"…","content":"…","tags":"…","priority":0}, …]`
+4. **Import from database** (MySQL/MariaDB): enter the login, choose tables and columns, import. Each row becomes one entry, foreign keys
+   become links, and every table gets a "List of all …" entry. The login is used once and never saved, so create a read-only user for it.
+   Import again after changes: only the differences are applied, and your tags and priorities are kept. Text you edited by hand in an imported
+   entry is replaced by the database's text. **Do not import personal data: everything imported can appear in public answers.**
 
 **From your own system or a script:**
 ```bash
@@ -175,9 +179,13 @@ curl -X POST CHAT/admin/api/products/acme/knowledge \
 | `GET /admin/api/products/:slug/knowledge?q=&limit=` | |
 | `POST /admin/api/products/:slug/knowledge` | `{title, content, tags?, source?, priority?}` or `{items:[…]}` |
 | `GET / PUT / DELETE /admin/api/knowledge/:id` | |
+| `POST /admin/api/import/db/tables` | `{host, port?, user, password, database, tls?}` → tables and columns |
+| `POST /admin/api/products/:slug/import/db` | `{connection: {…same}, tables: [{name, columns: […]}]}` |
+| `GET /admin/api/products/:slug/graph` | graph overview |
+| `POST /admin/api/products/:slug/graph/rebuild` | |
 | `GET /admin/api/products/:slug/questions?unanswered=1` | recent user questions |
 | `GET /admin/api/sessions/:id` | a full conversation |
-| `POST /admin/api/products/:slug/test` | `{message, context?}` → answer + rows used (nothing is saved) |
+| `POST /admin/api/products/:slug/test` | `{message, context?, contextOnly?}` → answer + rows used (nothing is saved). `contextOnly: true` makes no AI call |
 
 ## 6. Errors you may see
 | Status | Meaning |

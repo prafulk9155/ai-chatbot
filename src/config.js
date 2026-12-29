@@ -59,10 +59,22 @@ module.exports = {
 
   rag: {
     topK: int(env.RAG_TOP_K, 6),
-    maxChunkChars: int(env.RAG_MAX_CHUNK_CHARS, 1800),
-    maxContextChars: int(env.RAG_MAX_CONTEXT_CHARS, 9000),
-    historyTurns: int(env.CHAT_HISTORY_TURNS, 6),
+    maxChunkChars: int(env.RAG_MAX_CHUNK_CHARS, 1200),   // one matching row
+    linkedChars: int(env.RAG_LINKED_CHARS, 500),         // one row reached through the graph
+    maxContextChars: int(env.RAG_MAX_CONTEXT_CHARS, 4000), // all of them together (always-on rows come on top)
+    historyTurns: int(env.CHAT_HISTORY_TURNS, 3),
+    historyChars: int(env.CHAT_HISTORY_CHARS, 600),      // per old message
     ingestChunkChars: int(env.INGEST_CHUNK_CHARS, 1500),
+  },
+
+  save: {
+    cacheDays: int(env.ANSWER_CACHE_DAYS, 7),            // 0 = off
+    skipNoMatch: (env.SKIP_LLM_WHEN_NO_MATCH || 'true') === 'true',
+  },
+
+  dbImport: {
+    rowsPerTable: int(env.IMPORT_ROWS_PER_TABLE, 2000),
+    timeoutMs: int(env.IMPORT_TIMEOUT_MS, 20000),
   },
 
   limits: {

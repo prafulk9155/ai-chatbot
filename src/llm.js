@@ -19,11 +19,19 @@ function retryAfterMs(res) {
   return 60e3;
 }
 
+// Real usage when the provider reports it, otherwise the usual ~4 characters per token
+function tokenCounts(messages, text, usage) {
+  return {
+    promptTokens: usage ? usage.prompt_tokens : Math.ceil(messages.reduce((n, m) => n + m.content.length, 0) / 4),
+    completionTokens: usage && usage.completion_tokens ? usage.completion_tokens : Math.ceil(text.length / 4),
+  };
+}
+
 /**
  * Stream a completion.
  * @param {Array<{role:string,content:string}>} messages
  * @param {object} opts { model?: string, onToken(text), signal }
- * @returns {Promise<{text:string, provider:string, model:string}>}
+ * @returns {Promise<{text:string, provider:string, model:string, promptTokens:number, completionTokens:number}>}
  */
 async function streamChat(messages, { model, onToken = () => {}, signal } = {}) {
   const providers = available();
@@ -35,7 +43,7 @@ async function streamChat(messages, { model, onToken = () => {}, signal } = {}) 
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(new Error('LLM timeout')), cfg.llm.timeoutMs);
     if (signal) signal.addEventListener('abort', () => ctl.abort(signal.reason), { once: true });
-    let started = false, text = '';
+    let started = false, text = '', usage = null;
     try {
       const res = await fetch(`${p.baseUrl}/chat/completions`, {
         method: 'POST',
@@ -71,6 +79,8 @@ async function streamChat(messages, { model, onToken = () => {}, signal } = {}) 
           if (data === '[DONE]') continue;
           let j; try { j = JSON.parse(data); } catch { continue; }
           if (j.error) throw new Error(`${p.name} stream error: ${JSON.stringify(j.error).slice(0, 200)}`);
+          const u = j.usage || (j.x_groq && j.x_groq.usage);
+          if (u && u.prompt_tokens) usage = u;
           const delta = j.choices && j.choices[0] && j.choices[0].delta;
           const piece = delta && typeof delta.content === 'string' ? delta.content : '';
           if (piece) { started = true; text += piece; onToken(piece); }
@@ -78,12 +88,12 @@ async function streamChat(messages, { model, onToken = () => {}, signal } = {}) 
       }
       clearTimeout(timer);
       if (!text.trim()) throw new Error(`${p.name}: empty response`);
-      return { text, provider: p.name, model: useModel };
+      return { text, provider: p.name, model: useModel, ...tokenCounts(messages, text, usage) };
     } catch (e) {
       clearTimeout(timer);
       if (signal && signal.aborted) throw e;
       if (started) { // partial answer already sent: finish gracefully instead of switching provider
-        return { text: text + '\n\n_(answer cut short — please ask again)_', provider: p.name, model: useModel, partial: true };
+        return { text: text + '\n\n_(answer cut short — please ask again)_', provider: p.name, model: useModel, partial: true, ...tokenCounts(messages, text, usage) };
       }
       errors.push(e.message);
       console.warn(`[llm] ${p.name} failed: ${e.message}`);

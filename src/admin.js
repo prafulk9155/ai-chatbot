@@ -1,10 +1,12 @@
 'use strict';
 // Admin API: manage products and their knowledge. Auth: Authorization: Bearer <ADMIN_TOKEN>
 const { pool } = require('./db');
-const { chunk } = require('./retrieval');
+const { chunk, search } = require('./retrieval');
 const { randomKey, sha256 } = require('./security');
 const chat = require('./chat');
 const llm = require('./llm');
+const graph = require('./graph');
+const dbImport = require('./db-import');
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -16,6 +18,12 @@ async function productBySlug(slug) {
   const [r] = await pool.query(`SELECT * FROM products WHERE slug = ?`, [slug]);
   if (!r.length) throw bad('Product not found', 404);
   return r[0];
+}
+
+/** Call after every knowledge change: expires cached answers and updates the graph. */
+async function knowledgeChanged(productId) {
+  await pool.query('UPDATE products SET kb_version = kb_version + 1 WHERE id = ?', [productId]);
+  await graph.sync(productId);
 }
 
 const routes = [
@@ -61,7 +69,7 @@ const routes = [
       vals.push(f === 'active' ? (body[f] ? 1 : 0) : str(body[f], f === 'name' ? 150 : 5000));
     }
     if (!sets.length) throw bad('Nothing to update');
-    await pool.query(`UPDATE products SET ${sets.join(', ')} WHERE id = ?`, [...vals, p.id]);
+    await pool.query(`UPDATE products SET ${sets.join(', ')}, kb_version = kb_version + 1 WHERE id = ?`, [...vals, p.id]);
     return { ok: true };
   }],
 
@@ -97,19 +105,21 @@ const routes = [
     const p = await productBySlug(m[1]);
     const items = Array.isArray(body.items) ? body.items : [body];
     if (!items.length || items.length > 500) throw bad('Send 1-500 items');
+    if (items.some(it => !it || !str(it.title, 255) || !String(it.content || '').trim())) throw bad('Each item needs title and content');
     const ids = [];
     for (const it of items) {
-      const title = str(it.title, 255), content = String(it.content || '').trim();
-      if (!title || !content) throw bad('Each item needs title and content');
+      const title = str(it.title, 255), content = String(it.content).trim();
       const parts = chunk(content);
       for (let i = 0; i < parts.length; i++) {
         const [r] = await pool.query(
           'INSERT INTO knowledge (product_id, title, content, tags, source, priority) VALUES (?,?,?,?,?,?)',
           [p.id, parts.length > 1 ? `${title} (part ${i + 1}/${parts.length})`.slice(0, 255) : title,
             parts[i], str(it.tags, 500), str(it.source, 255), Math.max(0, Math.min(9, +it.priority || 0))]);
+        if (i) await pool.query("INSERT IGNORE INTO kg_edges (from_id, to_id, rel) VALUES (?,?,'next')", [ids[ids.length - 1], r.insertId]);
         ids.push(r.insertId);
       }
     }
+    await knowledgeChanged(p.id);
     return { ok: true, created: ids.length, ids };
   }],
 
@@ -127,15 +137,38 @@ const routes = [
         : f === 'content' ? String(body[f]) : str(body[f], f === 'title' ? 255 : 500));
     }
     if (!sets.length) throw bad('Nothing to update');
-    const [r] = await pool.query(`UPDATE knowledge SET ${sets.join(', ')} WHERE id = ?`, [...vals, m[1]]);
-    if (!r.affectedRows) throw bad('Not found', 404);
+    const [k] = await pool.query('SELECT product_id FROM knowledge WHERE id = ?', [m[1]]);
+    if (!k.length) throw bad('Not found', 404);
+    await pool.query(`UPDATE knowledge SET ${sets.join(', ')}, indexed_at = NULL WHERE id = ?`, [...vals, m[1]]);
+    await knowledgeChanged(k[0].product_id);
     return { ok: true };
   }],
 
   ['DELETE', /^\/knowledge\/(\d+)$/, async (m) => {
-    const [r] = await pool.query('DELETE FROM knowledge WHERE id = ?', [m[1]]);
-    if (!r.affectedRows) throw bad('Not found', 404);
+    const [k] = await pool.query('SELECT product_id FROM knowledge WHERE id = ?', [m[1]]);
+    if (!k.length) throw bad('Not found', 404);
+    await pool.query('DELETE FROM knowledge WHERE id = ?', [m[1]]);
+    await knowledgeChanged(k[0].product_id);
     return { ok: true };
+  }],
+
+  // ---------- one-time import from another database ----------
+  // body: {host, port?, user, password, database, tls?}  — used for this request only, never stored
+  ['POST', /^\/import\/db\/tables$/, async (_m, body) => dbImport.listTables(body)],
+
+  // body: {connection: {...}, tables: [{name, columns: [...]}]}
+  ['POST', /^\/products\/([\w-]+)\/import\/db$/, async (m, body) => {
+    const p = await productBySlug(m[1]);
+    const result = await dbImport.importTables(p.id, body.connection, body.tables);
+    await knowledgeChanged(p.id);
+    return result;
+  }],
+
+  // ---------- knowledge graph ----------
+  ['GET', /^\/products\/([\w-]+)\/graph$/, async (m) => graph.summary((await productBySlug(m[1])).id)],
+  ['POST', /^\/products\/([\w-]+)\/graph\/rebuild$/, async (m) => {
+    const p = await productBySlug(m[1]);
+    return { ok: true, rows: await graph.rebuild(p.id) };
   }],
 
   // ---------- insights ----------
@@ -159,22 +192,30 @@ const routes = [
       `SELECT (SELECT COUNT(*) FROM products) AS products,
               (SELECT COUNT(*) FROM knowledge) AS knowledge_rows,
               (SELECT COUNT(*) FROM chat_messages WHERE role='user' AND created_at > NOW() - INTERVAL 1 DAY) AS questions_24h,
-              (SELECT COUNT(*) FROM chat_messages WHERE role='user' AND no_context=1 AND created_at > NOW() - INTERVAL 1 DAY) AS unanswered_24h`);
+              (SELECT COUNT(*) FROM chat_messages WHERE role='user' AND no_context=1 AND created_at > NOW() - INTERVAL 1 DAY) AS unanswered_24h,
+              (SELECT COUNT(*) FROM chat_messages WHERE role='assistant' AND provider IN ('cache','rule') AND created_at > NOW() - INTERVAL 1 DAY) AS saved_calls_24h,
+              (SELECT COUNT(*) FROM chat_messages WHERE role='assistant' AND provider NOT IN ('cache','rule') AND created_at > NOW() - INTERVAL 1 DAY) AS llm_calls_24h,
+              (SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0) FROM chat_messages WHERE role='assistant' AND created_at > NOW() - INTERVAL 1 DAY) AS tokens_24h`);
     return { ...t, providers: llm.status() };
   }],
 
-  // Try a question without saving and see exactly which knowledge rows were used
+  // Try a question without saving and see exactly which knowledge was used. contextOnly: true = no LLM call at all.
   ['POST', /^\/products\/([\w-]+)\/test$/, async (m, body) => {
     const p = await productBySlug(m[1]);
     const message = str(body.message, 1500);
     if (!message) throw bad('message is required');
-    const { search } = require('./retrieval');
+    await graph.sync(p.id);
     const chunks = await search(p.id, message);
-    const { streamChat } = llm;
+    const [[t]] = await pool.query('SELECT COALESCE(SUM(CHAR_LENGTH(content)), 0) AS chars FROM knowledge WHERE product_id = ? AND active = 1', [p.id]);
+    const info = {
+      contextChars: chunks.reduce((n, c) => n + c.content.length, 0), knowledgeChars: +t.chars,
+      retrieved: chunks.map(c => ({ id: c.id, title: c.title, score: c.score, pinned: c.pinned, via: c.via, content: c.content })),
+    };
+    if (body.contextOnly) return info;
     const t0 = Date.now();
-    const r = await streamChat([{ role: 'system', content: chat.systemPrompt(p, chunks, str(body.context, 4000)) }, { role: 'user', content: message }], { model: p.model || undefined });
+    const r = await llm.streamChat([{ role: 'system', content: chat.systemPrompt(p, chunks, str(body.context, 4000)) }, { role: 'user', content: message }], { model: p.model || undefined });
     return { answer: r.text, provider: r.provider, model: r.model, latencyMs: Date.now() - t0,
-      retrieved: chunks.map(c => ({ id: c.id, title: c.title, score: c.score, pinned: c.pinned })) };
+      promptTokens: r.promptTokens, completionTokens: r.completionTokens, ...info };
   }],
 ];
 

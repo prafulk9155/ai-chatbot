@@ -8,6 +8,8 @@ const chat = require('./chat');
 const admin = require('./admin');
 const llm = require('./llm');
 const sec = require('./security');
+const graph = require('./graph');
+const { pruneCache } = require('./savings');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const STATIC = {
@@ -172,6 +174,10 @@ async function start() {
   const prov = llm.status();
   console.log(`LLM providers (fallback order): ${prov.map(x => `${x.name}:${x.model}`).join(' → ') || 'NONE — set LLM_PROVIDERS and keys'}`);
   server.listen(cfg.port, () => console.log(`ai-chatbot listening on :${cfg.port}`));
+  graph.syncAll().catch(e => console.error('[graph]', e.message)); // rows added before an upgrade or directly in SQL
+  const prune = () => pruneCache().catch(e => console.error('[cache]', e.message));
+  prune();
+  setInterval(prune, 6 * 3600e3).unref();
 }
 
 if (require.main === module) start().catch(e => { console.error('Startup failed:', e.message); process.exit(1); });
