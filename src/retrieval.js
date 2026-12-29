@@ -1,13 +1,15 @@
 'use strict';
 // Graph RAG: picks the few rows (and only the sentences) that a question needs.
 //   1. seeds     FULLTEXT relevance + topics of the question found in the knowledge graph
+//              + rows with a similar meaning, only if word search is not sure and embeddings are on
 //   2. cut-off   rows much weaker than the best one are dropped
 //   3. one hop   rows that a seed points to: a foreign key, or another row's subject named in the seed's text
 //   4. focus     long rows are shortened to their relevant sentences, inside a small budget
-// No vector DB, no embedding API and no LLM call is used here.
+// No LLM call is used here. Embeddings are optional (embeddings.js).
 const { pool } = require('./db');
 const cfg = require('./config');
 const text = require('./text');
+const embeddings = require('./embeddings');
 
 const MAX_LINKED = 2;
 const KEEP_RATIO = 0.35;   // keep rows scoring at least 35% of the best row
@@ -62,6 +64,16 @@ async function seedScores(productId, question) {
   return scores;
 }
 
+/** Word search is sure when its best row contains every word of the question. */
+async function wordSearchIsSure(scores, queryStems) {
+  if (!scores.size || !queryStems.length) return false;
+  const total = s => s.ft + s.topic;
+  const [id] = [...scores].sort((a, b) => total(b[1]) - total(a[1]))[0];
+  const [[r]] = await pool.query('SELECT title, tags, content FROM knowledge WHERE id = ?', [id]);
+  const own = new Set(text.stems(`${r.title} ${r.tags || ''} ${r.content}`));
+  return queryStems.every(w => own.has(w));
+}
+
 /** Rows one hop away from the best rows, strongest relation first. */
 async function linkedIds(productId, seeds, have) {
   const out = new Map(); // id -> reason
@@ -90,7 +102,7 @@ async function linkedIds(productId, seeds, have) {
 }
 
 /**
- * @returns {Promise<Array<{id,title,content,score,pinned,via}>>}  via: 'match' | 'linked: <reason>' | 'always'
+ * @returns {Promise<Array<{id,title,content,score,pinned,via}>>}  via: 'match' | 'meaning <similarity>' | 'linked: <reason>' | 'always'
  */
 async function search(productId, question, topK = cfg.rag.topK) {
   const queryStems = text.stems(question);
@@ -99,11 +111,22 @@ async function search(productId, question, topK = cfg.rag.topK) {
     `SELECT id, title, content FROM knowledge
       WHERE product_id = ? AND active = 1 AND priority >= 5 ORDER BY priority DESC, id LIMIT 3`, [productId]);
 
+  // Words decide when they are sure. Otherwise meaning gets the larger share of the score.
+  let near = new Map();
+  if (cfg.embed.enabled && queryStems.length && !(await wordSearchIsSure(scores, queryStems))) near = await embeddings.nearest(productId, question);
+  const topNear = Math.max(...near.values(), 1e-9);
+  for (const s of scores.values()) s.words = (s.ft + s.topic) / 2 * (near.size ? 0.4 : 1);
+  for (const [id, sim] of near) {
+    const s = scores.get(id) || { ft: 0, topic: 0, named: false, words: 0 };
+    s.near = sim; s.words += 0.6 * (sim / topNear);
+    scores.set(id, s);
+  }
+
   let seeds = [];
   if (scores.size) {
     const [rows] = await pool.query('SELECT id, title, content, priority FROM knowledge WHERE id IN (?)',
-      [[...scores].sort((a, b) => (b[1].ft + b[1].topic) - (a[1].ft + a[1].topic)).slice(0, 30).map(([id]) => id)]);
-    seeds = rows.map(r => ({ ...r, score: scores.get(r.id).ft * 0.5 + scores.get(r.id).topic * 0.5 + r.priority * 0.02 }))
+      [[...scores].sort((a, b) => b[1].words - a[1].words).slice(0, 30).map(([id]) => id)]);
+    seeds = rows.map(r => ({ ...r, score: scores.get(r.id).words + r.priority * 0.02 }))
       .sort((a, b) => b.score - a.score || a.id - b.id);
     const named = id => scores.get(id).named;
     const ratio = named(seeds[0].id) ? KEEP_RATIO_NAMED : KEEP_RATIO;
@@ -120,7 +143,7 @@ async function search(productId, question, topK = cfg.rag.topK) {
   };
   const pinnedIds = new Set(pinned.map(r => r.id));
   const matched = new Set(seeds.map(r => r.id));
-  for (const r of seeds) if (!pinnedIds.has(r.id)) add(r, cfg.rag.maxChunkChars, { via: 'match' });
+  for (const r of seeds) if (!pinnedIds.has(r.id)) add(r, cfg.rag.maxChunkChars, { via: near.has(r.id) ? `meaning ${near.get(r.id).toFixed(2)}` : 'match' });
 
   if (seeds.length) {
     const linked = await linkedIds(productId, seeds, new Set([...matched, ...pinnedIds]));

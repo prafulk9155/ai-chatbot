@@ -7,6 +7,7 @@ const chat = require('./chat');
 const llm = require('./llm');
 const graph = require('./graph');
 const dbImport = require('./db-import');
+const embeddings = require('./embeddings');
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -24,6 +25,7 @@ async function productBySlug(slug) {
 async function knowledgeChanged(productId) {
   await pool.query('UPDATE products SET kb_version = kb_version + 1 WHERE id = ?', [productId]);
   await graph.sync(productId);
+  embeddings.sync(productId); // in the background
 }
 
 const routes = [
@@ -140,6 +142,7 @@ const routes = [
     const [k] = await pool.query('SELECT product_id FROM knowledge WHERE id = ?', [m[1]]);
     if (!k.length) throw bad('Not found', 404);
     await pool.query(`UPDATE knowledge SET ${sets.join(', ')}, indexed_at = NULL WHERE id = ?`, [...vals, m[1]]);
+    await pool.query('UPDATE knowledge_vectors SET source_at = NULL WHERE knowledge_id = ?', [m[1]]);
     await knowledgeChanged(k[0].product_id);
     return { ok: true };
   }],
@@ -165,7 +168,11 @@ const routes = [
   }],
 
   // ---------- knowledge graph ----------
-  ['GET', /^\/products\/([\w-]+)\/graph$/, async (m) => graph.summary((await productBySlug(m[1])).id)],
+  ['GET', /^\/products\/([\w-]+)\/graph$/, async (m) => {
+    const p = await productBySlug(m[1]);
+    const [g, meaning] = await Promise.all([graph.summary(p.id), embeddings.state(p.id)]);
+    return { ...g, meaning };
+  }],
   ['POST', /^\/products\/([\w-]+)\/graph\/rebuild$/, async (m) => {
     const p = await productBySlug(m[1]);
     return { ok: true, rows: await graph.rebuild(p.id) };

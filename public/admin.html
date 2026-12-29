@@ -296,7 +296,7 @@ $('#db_import').onclick = async () => {
 // ---- graph ----
 async function loadGraph() {
   const g = await api(`/products/${cur.slug}/graph`);
-  $('#g_stats').innerHTML = `<div><b>${g.rows}</b>rows</div><div><b>${g.topics}</b>topics</div><div><b>${g.links}</b>topic links</div><div><b>${g.edges}</b>row links</div>`;
+  $('#g_stats').innerHTML = `<div><b>${g.rows}</b>rows</div><div><b>${g.topics}</b>topics</div><div><b>${g.links}</b>topic links</div><div><b>${g.edges}</b>row links</div><div><b>${g.meaning.enabled ? `${g.meaning.ready} / ${g.meaning.rows}` : 'off'}</b>search by meaning</div>`;
   $('#g_rows').innerHTML = g.top.map(t => `<tr><td><span class="pill">${esc(t.name)}</span></td><td>${t.rows}</td><td class="prev">${t.sample.map(k => esc(k.title)).join(' · ')}${t.rows > t.sample.length ? ' …' : ''}</td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--muted)">No knowledge yet.</td></tr>';
 }
 $('#g_rebuild').onclick = async () => { try { const r = await api(`/products/${cur.slug}/graph/rebuild`, { method: 'POST' }); toast(`${r.rows} rows indexed`); loadGraph(); } catch (e) { toast(e.message, 4000); } };

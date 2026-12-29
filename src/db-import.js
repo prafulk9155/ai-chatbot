@@ -195,6 +195,7 @@ async function save(productId, items, tables) {
           // tags, priority and on/off set by the admin survive a re-import
           if (had.title !== title || had.content !== parts[i]) {
             await db.query('UPDATE knowledge SET title = ?, content = ?, indexed_at = NULL WHERE id = ?', [title, parts[i], id]);
+            await db.query('UPDATE knowledge_vectors SET source_at = NULL WHERE knowledge_id = ?', [id]);
             count.updated++;
           } else count.unchanged++;
         }

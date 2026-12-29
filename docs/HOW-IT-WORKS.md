@@ -15,6 +15,7 @@ src/
   db.js         MariaDB/MySQL pool + automatic schema creation
   text.js       word stemming, phrases, chunking, shortening rows to the relevant sentences
   graph.js      builds the knowledge graph from saved rows (no LLM call)
+  embeddings.js optional search by meaning
   retrieval.js  Graph RAG: seeds, cut-off, one hop, focus
   savings.js    greetings, answer cache, fixed reply when nothing matches
   db-import.js  one-time import from another MySQL/MariaDB database
@@ -41,6 +42,7 @@ test/mock-llm.js    scripted LLM server, so the tests need no API key
 | `chat_messages` | every question and answer | `role`, `content`, `no_context` (1 = no knowledge matched, so it shows up as "unanswered"), `provider`, `latency_ms` |
 | `kg_entities`, `kg_links` | the graph: topics, and which rows are about or mention them | `subject` 0 = mentioned, 1 = part of the title or a tag, 2 = the whole title or tag |
 | `kg_edges` | direct row links | `rel`: `ref` (foreign key of an imported table) or `next` (following part of a split text) |
+| `knowledge_vectors` | optional embeddings, one per row | `vec` (one byte per dimension), `text_hash` (only changed text is embedded again) |
 | `answer_cache` | answers to repeated questions | `question_hash`, `version` (changes on any product or knowledge edit) |
 
 Deleting a product **cascades** to its knowledge, sessions and messages.
@@ -57,6 +59,8 @@ Deleting a product **cascades** to its knowledge, sessions and messages.
 5. **Graph RAG retrieval** (`retrieval.js`), with no LLM call:
    - **Seeds:** `FULLTEXT` relevance plus the question's words and phrases found in the graph. Rare topics count more than common ones.
      The previous question is added only for follow-ups ("and its price?").
+   - **Meaning** (only with `EMBED_PROVIDER`): if the best row does not contain every word of the question, the question is embedded and
+     compared with the rows. Similar rows (`EMBED_MIN_SCORE`, default 0.5) get 60% of the score, words 40%.
    - **Cut-off:** rows scoring under 35% of the best row are dropped (70% when the question names a row, such as "price of Bihar Foundation").
    - **One hop:** up to 2 linked rows, through a foreign key or because a seed's text names another row's whole title or tag.
    - **Focus:** a row over 500 characters is cut to its opening, the matching sentences and the sentence after each. If a word of the
@@ -82,6 +86,17 @@ Deleting a product **cascades** to its knowledge, sessions and messages.
 ### How the graph stays up to date
 Saving, editing or importing a row indexes it at once. Rows written directly in SQL are noticed through `updated_at` and indexed on the
 next question, and existing rows are indexed at startup after an upgrade. **Graph → Rebuild** in the admin page starts over.
+
+### Turning on search by meaning
+```
+EMBED_PROVIDER=workersai
+WORKERSAI_API_KEY=…
+WORKERSAI_BASE_URL=https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1
+```
+The default model is `@cf/baai/bge-m3`, which is multilingual. `EMBED_PROVIDER=ollama` uses `bge-m3` on your own server instead, with no key.
+Existing rows are embedded in the background at the next start; the **Graph** tab shows progress. If the service fails, word search
+continues and the service is retried after a minute. In **Test → Show context only**, rows found this way show their similarity:
+use it to adjust `EMBED_MIN_SCORE`. Row text and unsure questions are sent to the provider you choose.
 
 ## 5. The widget
 - Loaded with one `<script>`. It reads its settings from `data-*` attributes.
@@ -129,8 +144,6 @@ docker run --rm ghcr.io/prafulk9155/ai-chatbot:latest cat /app/deploy/install.sh
 **Backups:** the data lives in the `ai_chatbot` database inside the existing MariaDB, so your MariaDB backups cover it.
 
 ## 9. Limits and when to upgrade
-- **Retrieval** matches words and phrases (FULLTEXT + graph), not meaning. That's excellent for FAQs and product facts. If users often phrase things
-  with completely different words than your rows, add synonyms in `tags`. For semantic search later, add an
-  embeddings column (for example with Cloudflare Workers AI embeddings), and nothing else in the pipeline changes.
+- **Retrieval** matches words and phrases (FULLTEXT + graph). For different wording, add synonyms in `tags` or turn on search by meaning.
 - **Rate limits** are in memory, so they reset on restart and assume a single instance. That's fine at this scale.
 - **Resources:** about 60 MB RAM (limit 128 MB). The heavy work runs at the LLM provider.

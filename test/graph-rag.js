@@ -74,6 +74,11 @@ async function adm(path, method = 'GET', body) {
   ok(long && /10 pm/.test(long.content) && /warden letter/.test(long.content) && long.content.length <= 1200, 'long rows are shortened, keeping the fact and its exception', long && long.content.length);
 
   // ---- fewer LLM calls ----
+  for (let i = 0; i < 100; i++) { // with EMBED_PROVIDER set, rows are embedded in the background first
+    const m = (await adm(`/products/${slug}/graph`)).json.meaning;
+    if (!m.enabled || m.ready === m.rows) break;
+    await new Promise(r => setTimeout(r, 100));
+  }
   const q = 'What is the price of Bihar Foundation?';
   const a1 = await chat(q), a2 = await chat('what is the PRICE of bihar foundation');
   ok(a1.provider === 'groq' && a2.provider === 'cache' && a2.answer === a1.answer && a2.sources.length === a1.sources.length, 'a repeated question is answered from the cache');

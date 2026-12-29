@@ -32,6 +32,10 @@ jobs:
       GROQ_API_KEY: x
       CEREBRAS_BASE_URL: http://127.0.0.1:9099/down
       GROQ_BASE_URL: http://127.0.0.1:9099/v1
+      EMBED_PROVIDER: custom
+      EMBED_BASE_URL: http://127.0.0.1:9099/v1
+      EMBED_API_KEY: x
+      EMBED_MODEL: mock
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v4

@@ -36,6 +36,24 @@ function providers() {
   }).filter(p => p.baseUrl && p.model && (p.apiKey || p.noKey));
 }
 
+// Optional search by meaning (EMBED_PROVIDER). Reuses the provider's <NAME>_API_KEY and <NAME>_BASE_URL.
+const EMBED_MODELS = { workersai: '@cf/baai/bge-m3', ollama: 'bge-m3' };
+function embedding() {
+  const name = (env.EMBED_PROVIDER || '').trim().toLowerCase();
+  const p = PRESETS[name] || PRESETS.custom;
+  const up = name.toUpperCase();
+  const c = {
+    provider: name,
+    baseUrl: (env.EMBED_BASE_URL || env[`${up}_BASE_URL`] || p.baseUrl || '').replace(/\/+$/, ''),
+    apiKey: env.EMBED_API_KEY || env[`${up}_API_KEY`] || '',
+    model: env.EMBED_MODEL || EMBED_MODELS[name] || '',
+    minScore: parseFloat(env.EMBED_MIN_SCORE || '0.5'),
+    timeoutMs: int(env.EMBED_TIMEOUT_MS, 4000),
+  };
+  c.enabled = !!(name && c.baseUrl && c.model && (c.apiKey || p.noKey));
+  return c;
+}
+
 module.exports = {
   port: int(env.PORT, 8080),
   publicUrl: (env.PUBLIC_URL || '').replace(/\/+$/, ''),
@@ -56,6 +74,8 @@ module.exports = {
     temperature: parseFloat(env.LLM_TEMPERATURE || '0.2'),
     timeoutMs: int(env.LLM_TIMEOUT_MS, 30000),
   },
+
+  embed: embedding(),
 
   rag: {
     topK: int(env.RAG_TOP_K, 6),

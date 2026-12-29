@@ -102,6 +102,16 @@ const SCHEMA = [
      CONSTRAINT fk_edge_to FOREIGN KEY (to_id) REFERENCES knowledge(id) ON DELETE CASCADE
    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 
+  // ---- optional search by meaning (see embeddings.js) ----
+  `CREATE TABLE IF NOT EXISTS knowledge_vectors (
+     knowledge_id INT PRIMARY KEY,
+     model VARCHAR(120) NOT NULL,
+     source_at TIMESTAMP NULL DEFAULT NULL,
+     text_hash CHAR(64) NOT NULL,
+     vec BLOB NOT NULL,
+     CONSTRAINT fk_vector_knowledge FOREIGN KEY (knowledge_id) REFERENCES knowledge(id) ON DELETE CASCADE
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
   // ---- answers to repeated first questions, reused without an LLM call ----
   `CREATE TABLE IF NOT EXISTS answer_cache (
      product_id INT NOT NULL,

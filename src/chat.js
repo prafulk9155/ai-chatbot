@@ -6,6 +6,7 @@ const { search } = require('./retrieval');
 const { streamChat } = require('./llm');
 const graph = require('./graph');
 const savings = require('./savings');
+const embeddings = require('./embeddings');
 const { tokens, keywords } = require('./text');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -91,11 +92,13 @@ async function answer(product, { message, sessionId, userRef, ipHash, serverCont
   if (greeting) return withoutLlm(greeting, 'rule');
 
   const kb = await graph.state(product.id);
-  if (kb.pending) await graph.sync(product.id);
+  if (kb.pending) { await graph.sync(product.id); embeddings.sync(product.id); }
 
   // Only a first question without user context has the same answer for everyone
   const cacheable = !past.length && !serverContext;
-  const version = savings.cacheVersion(product, kb.fingerprint);
+  // answers given while rows were still being embedded are not reused afterwards
+  const meaning = cacheable ? await embeddings.state(product.id) : {};
+  const version = savings.cacheVersion(product, `${kb.fingerprint}:${meaning.version || ''}`);
   if (cacheable) {
     const hit = await savings.getCached(product.id, message, version);
     if (hit) return withoutLlm(hit.text, 'cache', { sources: hit.sources });

@@ -9,6 +9,7 @@ const admin = require('./admin');
 const llm = require('./llm');
 const sec = require('./security');
 const graph = require('./graph');
+const embeddings = require('./embeddings');
 const { pruneCache } = require('./savings');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -173,8 +174,9 @@ async function start() {
   await migrate();
   const prov = llm.status();
   console.log(`LLM providers (fallback order): ${prov.map(x => `${x.name}:${x.model}`).join(' → ') || 'NONE — set LLM_PROVIDERS and keys'}`);
+  if (cfg.embed.provider) console.log(`Search by meaning: ${cfg.embed.enabled ? `${cfg.embed.provider}:${cfg.embed.model}` : 'OFF — EMBED_PROVIDER needs a key, base URL and model'}`);
   server.listen(cfg.port, () => console.log(`ai-chatbot listening on :${cfg.port}`));
-  graph.syncAll().catch(e => console.error('[graph]', e.message)); // rows added before an upgrade or directly in SQL
+  graph.syncAll().then(embeddings.syncAll).catch(e => console.error('[graph]', e.message)); // rows added before an upgrade or directly in SQL
   const prune = () => pruneCache().catch(e => console.error('[cache]', e.message));
   prune();
   setInterval(prune, 6 * 3600e3).unref();
