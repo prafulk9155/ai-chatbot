@@ -13,7 +13,12 @@ src/
   server.js     HTTP server: routing, CORS, body limits, SSE streaming, static files
   config.js     every setting from environment variables; LLM provider presets
   db.js         MariaDB/MySQL pool + automatic schema creation
-  retrieval.js  finds relevant knowledge rows (FULLTEXT + LIKE fallback + pinned rows); text chunking
+  text.js       word stemming, phrases, chunking, shortening rows to the relevant sentences
+  graph.js      builds the knowledge graph from saved rows (no LLM call)
+  embeddings.js optional search by meaning
+  retrieval.js  Graph RAG: seeds, cut-off, one hop, focus
+  savings.js    greetings, answer cache, fixed reply when nothing matches
+  db-import.js  one-time import from another MySQL/MariaDB database
   chat.js       the pipeline: session → history → retrieval → prompt → LLM → save
   llm.js        OpenAI-compatible streaming client with provider fallback and cool-down
   security.js   key hashing, constant-time compare, IP hashing, rate limits, origin allowlist
@@ -24,6 +29,7 @@ public/
   demo.html     try the widget with any public key
 deploy/install.sh   one-command install/update on a Docker Compose + Caddy server
 test/smoke.js       end-to-end test
+test/graph-rag.js   end-to-end test of the graph, import and cache
 test/mock-llm.js    scripted LLM server, so the tests need no API key
 ```
 
@@ -34,6 +40,10 @@ test/mock-llm.js    scripted LLM server, so the tests need no API key
 | `knowledge` | the facts the bot may use | `product_id`, `title`, `content`, `tags`, `priority` (≥5 = always included), `active`, **FULLTEXT(title, content, tags)** |
 | `chat_sessions` | one per conversation | UUID `id`, `product_id`, `user_ref` (from your backend), `ip_hash` (hashed, never the raw IP) |
 | `chat_messages` | every question and answer | `role`, `content`, `no_context` (1 = no knowledge matched, so it shows up as "unanswered"), `provider`, `latency_ms` |
+| `kg_entities`, `kg_links` | the graph: topics, and which rows are about or mention them | `subject` 0 = mentioned, 1 = part of the title or a tag, 2 = the whole title or tag |
+| `kg_edges` | direct row links | `rel`: `ref` (foreign key of an imported table) or `next` (following part of a split text) |
+| `knowledge_vectors` | optional embeddings, one per row | `vec` (one byte per dimension), `text_hash` (only changed text is embedded again) |
+| `answer_cache` | answers to repeated questions | `question_hash`, `version` (changes on any product or knowledge edit) |
 
 Deleting a product **cascades** to its knowledge, sessions and messages.
 
@@ -44,14 +54,20 @@ Deleting a product **cascades** to its knowledge, sessions and messages.
    (exact `https://site.com` or wildcard `*.site.com`; empty means any site).
 3. **Rate limits** (in memory, fixed window): per visitor IP and product (12/min, 150/day), and per product overall
    (3000/day, which protects your LLM quota). Backend calls get 10× the per-visitor limits.
-4. **Session and history.** It continues the session if a valid `sessionId` was sent, otherwise creates one, and loads the last 6 turns.
-5. **Retrieval** (`retrieval.js`):
-   - keywords = the question minus stop words (English + common Hindi/Hinglish), plus the **previous user question**,
-     so a follow-up like "and the refund?" still finds the right rows
-   - `MATCH(title, content, tags) AGAINST (… IN NATURAL LANGUAGE MODE)` for relevance-ranked rows, with priority as a tie boost
-   - if fewer than 2 hits: a `LIKE` fallback, because InnoDB FULLTEXT ignores words under 3 letters and very common words
-   - plus up to 3 **pinned** rows (`priority ≥ 5`)
-   - trimmed to a context budget (≤ 1,800 characters per row, ≤ 9,000 total) so small-context free tiers still work
+4. **Session and history.** It continues the session if a valid `sessionId` was sent, otherwise creates one, and loads the last 3 turns (600 characters per message).
+   Greetings and thanks get a fixed reply. A first question that was already answered since the last knowledge edit comes from `answer_cache`.
+5. **Graph RAG retrieval** (`retrieval.js`), with no LLM call:
+   - **Seeds:** `FULLTEXT` relevance plus the question's words and phrases found in the graph. Rare topics count more than common ones.
+     The previous question is added only for follow-ups ("and its price?").
+   - **Meaning** (only with `EMBED_PROVIDER`): if the best row does not contain every word of the question, the question is embedded and
+     compared with the rows. Similar rows (`EMBED_MIN_SCORE`, default 0.5) get 60% of the score, words 40%.
+   - **Cut-off:** rows scoring under 35% of the best row are dropped (70% when the question names a row, such as "price of Bihar Foundation").
+   - **One hop:** up to 2 linked rows, through a foreign key or because a seed's text names another row's whole title or tag.
+   - **Focus:** a row over 500 characters is cut to its opening, the matching sentences and the sentence after each. If a word of the
+     question is missing from the text, the fact may be worded differently, so the row is kept whole (up to 1,200 characters).
+   - At most 4,000 characters in total, plus up to 3 **pinned** rows (`priority ≥ 5`).
+   - If nothing matches and there is no pinned row, history, user context, extra instructions or related description, a fixed
+     "I don't have information" reply is sent without calling the LLM. The question still appears under *unanswered*.
 6. **Prompt** (`chat.js → systemPrompt`):
    - the product's name and description
    - strict rules: answer only from the knowledge, never invent prices, dates, links or policies, and reply in the user's language
@@ -66,6 +82,21 @@ Deleting a product **cascades** to its knowledge, sessions and messages.
 8. **Streaming to the user** as Server-Sent Events: `meta {sessionId}` → many `token {text}` → `sources [...]` → `done {provider, latencyMs}`.
    Caddy is configured with `flush_interval -1` so tokens aren't buffered.
 9. **Saved:** the question (flagged `no_context` if no real knowledge matched) and the answer (with provider and latency).
+
+### How the graph stays up to date
+Saving, editing or importing a row indexes it at once. Rows written directly in SQL are noticed through `updated_at` and indexed on the
+next question, and existing rows are indexed at startup after an upgrade. **Graph → Rebuild** in the admin page starts over.
+
+### Turning on search by meaning
+```
+EMBED_PROVIDER=workersai
+WORKERSAI_API_KEY=…
+WORKERSAI_BASE_URL=https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1
+```
+The default model is `@cf/baai/bge-m3`, which is multilingual. `EMBED_PROVIDER=ollama` uses `bge-m3` on your own server instead, with no key.
+Existing rows are embedded in the background at the next start; the **Graph** tab shows progress. If the service fails, word search
+continues and the service is retried after a minute. In **Test → Show context only**, rows found this way show their similarity:
+use it to adjust `EMBED_MIN_SCORE`. Row text and unsure questions are sent to the provider you choose.
 
 ## 5. The widget
 - Loaded with one `<script>`. It reads its settings from `data-*` attributes.
@@ -84,6 +115,7 @@ Deleting a product **cascades** to its knowledge, sessions and messages.
 | Admin API brute force | 64-hex `ADMIN_TOKEN`, constant-time compare; the admin page keeps it only in `sessionStorage` |
 | The model makes things up | strict prompt, low temperature (0.2), and a "say you don't know" rule. The *unanswered* list shows the gaps to fill. |
 | Prompt injection via your own knowledge | knowledge is written by you (admin only), and user text can't change the system prompt |
+| Database import leaks data into public answers | password, token, secret and hash columns are always refused; personal columns and people tables are not selected by default; the source is opened read-only and its login is never stored |
 | Privacy | visitor IPs are stored only as truncated SHA-256 hashes |
 
 ## 7. Choosing models and providers
@@ -112,8 +144,6 @@ docker run --rm ghcr.io/prafulk9155/ai-chatbot:latest cat /app/deploy/install.sh
 **Backups:** the data lives in the `ai_chatbot` database inside the existing MariaDB, so your MariaDB backups cover it.
 
 ## 9. Limits and when to upgrade
-- **Retrieval** is keyword-based (FULLTEXT). That's excellent for FAQs and product facts. If users often phrase things
-  with completely different words than your rows, add synonyms in `tags`. For semantic search later, add an
-  embeddings column (for example with Cloudflare Workers AI embeddings), and nothing else in the pipeline changes.
+- **Retrieval** matches words and phrases (FULLTEXT + graph). For different wording, add synonyms in `tags` or turn on search by meaning.
 - **Rate limits** are in memory, so they reset on restart and assume a single instance. That's fine at this scale.
 - **Resources:** about 60 MB RAM (limit 128 MB). The heavy work runs at the LLM provider.

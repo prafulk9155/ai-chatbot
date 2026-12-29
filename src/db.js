@@ -71,10 +71,78 @@ const SCHEMA = [
      KEY idx_product_time (product_id, created_at),
      CONSTRAINT fk_msg_session FOREIGN KEY (session_id) REFERENCES chat_sessions(id) ON DELETE CASCADE
    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  // ---- knowledge graph (see graph.js) ----
+  `CREATE TABLE IF NOT EXISTS kg_entities (
+     id INT AUTO_INCREMENT PRIMARY KEY,
+     product_id INT NOT NULL,
+     name VARCHAR(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+     UNIQUE KEY uq_entity (product_id, name),
+     CONSTRAINT fk_entity_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS kg_links (
+     knowledge_id INT NOT NULL,
+     entity_id INT NOT NULL,
+     weight FLOAT NOT NULL DEFAULT 1,
+     subject TINYINT NOT NULL DEFAULT 0,
+     PRIMARY KEY (knowledge_id, entity_id),
+     KEY idx_entity (entity_id, subject),
+     CONSTRAINT fk_link_knowledge FOREIGN KEY (knowledge_id) REFERENCES knowledge(id) ON DELETE CASCADE,
+     CONSTRAINT fk_link_entity FOREIGN KEY (entity_id) REFERENCES kg_entities(id) ON DELETE CASCADE
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  `CREATE TABLE IF NOT EXISTS kg_edges (
+     from_id INT NOT NULL,
+     to_id INT NOT NULL,
+     rel VARCHAR(16) NOT NULL,
+     label VARCHAR(120) NULL,
+     PRIMARY KEY (from_id, to_id, rel),
+     CONSTRAINT fk_edge_from FOREIGN KEY (from_id) REFERENCES knowledge(id) ON DELETE CASCADE,
+     CONSTRAINT fk_edge_to FOREIGN KEY (to_id) REFERENCES knowledge(id) ON DELETE CASCADE
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  // ---- optional search by meaning (see embeddings.js) ----
+  `CREATE TABLE IF NOT EXISTS knowledge_vectors (
+     knowledge_id INT PRIMARY KEY,
+     model VARCHAR(120) NOT NULL,
+     source_at TIMESTAMP NULL DEFAULT NULL,
+     text_hash CHAR(64) NOT NULL,
+     vec BLOB NOT NULL,
+     CONSTRAINT fk_vector_knowledge FOREIGN KEY (knowledge_id) REFERENCES knowledge(id) ON DELETE CASCADE
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+  // ---- answers to repeated first questions, reused without an LLM call ----
+  `CREATE TABLE IF NOT EXISTS answer_cache (
+     product_id INT NOT NULL,
+     question_hash CHAR(64) NOT NULL,
+     version CHAR(64) NOT NULL,
+     answer MEDIUMTEXT NOT NULL,
+     sources TEXT NULL,
+     hits INT NOT NULL DEFAULT 0,
+     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+     PRIMARY KEY (product_id, question_hash),
+     KEY idx_created (created_at),
+     CONSTRAINT fk_cache_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+];
+
+// Columns added after v1. MySQL 8 has no ADD COLUMN IF NOT EXISTS, so check first.
+const COLUMNS = [
+  ['products', 'kb_version', 'INT NOT NULL DEFAULT 0'],
+  ['knowledge', 'source_ref', 'VARCHAR(190) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL, ADD KEY idx_source_ref (product_id, source_ref)'],
+  ['knowledge', 'indexed_at', 'TIMESTAMP NULL DEFAULT NULL, ADD KEY idx_state (product_id, active, updated_at, indexed_at)'],
+  ['chat_messages', 'prompt_tokens', 'INT NULL'],
+  ['chat_messages', 'completion_tokens', 'INT NULL'],
 ];
 
 async function migrate() {
   for (const sql of SCHEMA) await pool.query(sql);
+  for (const [table, column, ddl] of COLUMNS) {
+    const [r] = await pool.query(
+      'SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?', [table, column]);
+    if (!r.length) await pool.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+  }
 }
 
 async function waitForDb(tries = 30) {

@@ -6,16 +6,21 @@ One AI chatbot service for **all your products**. Each product has its own knowl
 pricing, policies) stored in MariaDB/MySQL. When a user asks something, the bot finds that product's
 relevant rows and answers **only from them**, streaming the reply word by word.
 
+- **Graph RAG, small prompts:** saving knowledge builds a graph of topics and row links without using the AI key. Each question gets only the rows and sentences it needs.
+- **Search by meaning (optional):** with `EMBED_PROVIDER` set, "fees" also finds "price". Each row is embedded once, and a question only when word search is not sure.
+- **Import from a database, once:** connect a MySQL/MariaDB database in the admin page, choose tables and columns, and they become knowledge. The login is never saved.
+- **Fewer AI calls:** repeated questions, greetings and questions with no matching knowledge are answered without the LLM.
+
 - **Cerebras first, never stuck:** providers are tried in order (Cerebras → Groq → Gemini → …), with automatic fallback on rate limits or errors.
 - **Any website:** one `<script>` tag gives a chat bubble, or it can render inline in your own page.
 - **Any backend:** REST API with a secret key. You can pass the logged-in user's context (plan, exam, etc.).
 - **Admin page:** products, knowledge (add / bulk import / edit), a test console, and *questions the bot couldn't answer*.
-- **Cheap to run:** Node 22 + `mysql2` only, ~60 MB RAM. Retrieval uses MySQL FULLTEXT: no vector DB, no embedding API.
+- **Cheap to run:** Node 22 + `mysql2` only, ~60 MB RAM. Retrieval uses MySQL FULLTEXT plus a graph in ordinary tables: no vector DB, and embeddings are optional.
 
 📖 **[How it works](docs/HOW-IT-WORKS.md)** · 🔌 **[Integration guide](docs/INTEGRATION.md)**
 
 ```
-Website widget / your backend ──▶ /v1/chat ──▶ find product ──▶ search its knowledge (FULLTEXT)
+Website widget / your backend ──▶ /v1/chat ──▶ find product ──▶ search its knowledge (FULLTEXT + graph)
                                                     │                     │
                                                     ▼                     ▼
                                      rate limits, origin check   top rows + history + rules
@@ -80,12 +85,14 @@ The end-to-end test runs against a real MariaDB and a scripted LLM server, so it
 npm run mock:llm &          # first provider always fails, second one answers
 LLM_PROVIDERS=cerebras,groq CEREBRAS_API_KEY=x GROQ_API_KEY=x \
 CEREBRAS_BASE_URL=http://127.0.0.1:9099/down GROQ_BASE_URL=http://127.0.0.1:9099/v1 \
+EMBED_PROVIDER=custom EMBED_BASE_URL=http://127.0.0.1:9099/v1 EMBED_API_KEY=x EMBED_MODEL=mock \
 ADMIN_TOKEN=local-test-admin-token-0123456789 npm start &   # plus your DB_* settings
-ADMIN_TOKEN=local-test-admin-token-0123456789 npm test
+ADMIN_TOKEN=local-test-admin-token-0123456789 npm test   # with the same DB_*; the user must be allowed to create a test database
 ```
 
 ## Known limits
-- Retrieval is keyword-based, so synonyms need `tags`.
+- Without `EMBED_PROVIDER`, retrieval matches words, not meaning, so synonyms need `tags`.
+- Database import reads MySQL and MariaDB only, up to 2,000 rows per table (`IMPORT_ROWS_PER_TABLE`).
 - Rate limits and provider cool-downs are in memory: run one instance.
 
 ## License

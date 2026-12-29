@@ -69,12 +69,12 @@
       <div class="card">
         <div class="row"><h2 id="d_title"></h2><span class="no" id="d_state"></span></div>
         <div class="tabs" id="dtabs">
-          <button data-t="knowledge" class="active">Knowledge</button><button data-t="test">Test</button>
+          <button data-t="knowledge" class="active">Knowledge</button><button data-t="graph">Graph</button><button data-t="test">Test</button>
           <button data-t="questions">Questions</button><button data-t="settings">Settings</button><button data-t="embed">Integrate</button>
         </div>
 
         <div data-pane="knowledge">
-          <div class="row"><input id="k_q" placeholder="Search knowledge…"><button class="ghost no" id="k_add">+ Add</button><button class="ghost no" id="k_bulk">Bulk import</button></div>
+          <div class="row"><input id="k_q" placeholder="Search knowledge…"><button class="ghost no" id="k_add">+ Add</button><button class="ghost no" id="k_bulk">Bulk import</button><button class="ghost no" id="k_db">Import from database</button></div>
           <div class="card" id="k_form" hidden style="margin-top:12px">
             <input type="hidden" id="k_id">
             <div class="row"><div><label>Title</label><input id="k_title"></div><div class="no" style="width:120px"><label>Priority (0-9)</label><input id="k_pri" type="number" min="0" max="9" value="0"></div></div>
@@ -88,12 +88,28 @@
             <textarea id="k_bulktext" style="min-height:200px" placeholder="## Pricing&#10;The Pro plan costs ₹499/year and includes…&#10;&#10;## Refund policy&#10;Refunds within 7 days…"></textarea>
             <p class="row"><button class="no" id="k_bulksave">Import</button><button class="ghost no" id="k_bulkcancel">Cancel</button></p>
           </div>
+          <div class="card" id="k_dbform" hidden style="margin-top:12px">
+            <h2>Import from a MySQL / MariaDB database</h2>
+            <div class="row"><div><label>Host</label><input id="db_host" placeholder="db.example.com"></div><div class="no" style="width:100px"><label>Port</label><input id="db_port" type="number" value="3306"></div><div><label>Database</label><input id="db_name"></div></div>
+            <div class="row"><div><label>User (a read-only user is best)</label><input id="db_user" autocomplete="off"></div><div><label>Password</label><input id="db_pass" type="password" autocomplete="new-password"></div></div>
+            <label><input type="checkbox" id="db_tls" style="width:auto"> Use TLS</label>
+            <p class="row"><button class="no" id="db_connect">Connect</button><button class="ghost no" id="db_cancel">Cancel</button></p>
+            <small style="color:var(--muted)">The login is used once and never saved. Only the rows you choose are copied. Run it again any time to pick up changes.</small>
+            <div id="db_tables"></div>
+            <p class="row" id="db_actions" hidden><button class="no" id="db_import">Import selected</button><span id="db_msg" style="color:var(--muted)"></span></p>
+          </div>
           <table style="margin-top:10px"><thead><tr><th>Title</th><th>Preview</th><th>Pri</th><th></th></tr></thead><tbody id="k_rows"></tbody></table>
+        </div>
+
+        <div data-pane="graph" hidden>
+          <div class="row"><div class="stats" id="g_stats"></div><button class="ghost sm no" id="g_rebuild">Rebuild</button></div>
+          <p style="color:var(--muted)">Built automatically when knowledge is saved, without using the AI key. A question follows these links to reach only the rows it needs.</p>
+          <table><thead><tr><th>Topic</th><th>Rows</th><th>Linked knowledge</th></tr></thead><tbody id="g_rows"></tbody></table>
         </div>
 
         <div data-pane="test" hidden>
           <label>Ask a question exactly as a user would</label>
-          <div class="row"><input id="t_q" placeholder="e.g. What is included in the Pro plan?"><button class="no" id="t_go">Ask</button></div>
+          <div class="row"><input id="t_q" placeholder="e.g. What is included in the Pro plan?"><button class="no" id="t_go">Ask</button><button class="ghost no" id="t_ctxonly" title="Shows what would be sent, without calling the AI">Show context only</button></div>
           <label>Optional user context (what your backend would pass)</label><input id="t_ctx" placeholder="e.g. User plan: Free, exam: BPSC 2026">
           <h3>Answer</h3><div class="ans" id="t_ans">—</div>
           <h3>Knowledge rows used</h3><div id="t_used" style="color:var(--muted)">—</div>
@@ -151,7 +167,7 @@ $('#tok').onkeydown = e => { if (e.key === 'Enter') $('#loginBtn').click(); };
 async function boot() {
   const s = await api('/stats');
   $('#login').hidden = true; $('#app').hidden = false;
-  $('#stats').innerHTML = `<div><b>${s.products}</b>products</div><div><b>${s.knowledge_rows}</b>knowledge rows</div><div><b>${s.questions_24h}</b>questions 24h</div><div><b style="color:${s.unanswered_24h ? 'var(--bad)' : 'inherit'}">${s.unanswered_24h}</b>unanswered 24h</div>`;
+  $('#stats').innerHTML = `<div><b>${s.products}</b>products</div><div><b>${s.knowledge_rows}</b>knowledge rows</div><div><b>${s.questions_24h}</b>questions 24h</div><div><b>${s.llm_calls_24h}</b>AI calls 24h</div><div><b style="color:var(--ok)">${s.saved_calls_24h}</b>AI calls saved</div><div><b>${Number(s.tokens_24h).toLocaleString()}</b>tokens 24h (approx.)</div><div><b style="color:${s.unanswered_24h ? 'var(--bad)' : 'inherit'}">${s.unanswered_24h}</b>unanswered 24h</div>`;
   $('#prov').textContent = 'LLM: ' + (s.providers.map(p => p.name + (p.coolingDownSec ? ` (cooling ${p.coolingDownSec}s)` : '')).join(' → ') || 'none configured!');
   await loadProducts();
 }
@@ -191,7 +207,7 @@ async function openProduct(slug) {
 function showTab(t) {
   document.querySelectorAll('#dtabs button').forEach(b => b.classList.toggle('active', b.dataset.t === t));
   document.querySelectorAll('[data-pane]').forEach(p => p.hidden = p.dataset.pane !== t);
-  if (t === 'knowledge') loadKnowledge(); if (t === 'questions') loadQuestions();
+  if (t === 'knowledge') loadKnowledge(); if (t === 'questions') loadQuestions(); if (t === 'graph') loadGraph();
 }
 $('#dtabs').onclick = e => { const b = e.target.closest('button'); if (b) showTab(b.dataset.t); };
 
@@ -204,7 +220,7 @@ async function loadKnowledge() {
   $('#k_rows').innerHTML = rows.map(r => `<tr><td><b>${esc(r.title)}</b>${r.active ? '' : ' <span class="pill off">off</span>'}<br><small style="color:var(--muted)">${esc(r.tags || '')}</small></td><td class="prev">${esc(r.preview)}${r.chars > 300 ? '…' : ''}</td><td>${r.priority}</td>
     <td style="white-space:nowrap"><button class="ghost sm" data-edit="${r.id}">Edit</button> <button class="ghost sm danger" data-del="${r.id}">Delete</button></td></tr>`).join('') || '<tr><td colspan="4" style="color:var(--muted)">No knowledge yet — click "+ Add" or "Bulk import".</td></tr>';
 }
-$('#k_add').onclick = () => { $('#k_id').value = ''; ['#k_title', '#k_content', '#k_tags', '#k_src'].forEach(s => $(s).value = ''); $('#k_pri').value = 0; $('#k_form').hidden = false; $('#k_bulkform').hidden = true; $('#k_title').focus(); };
+$('#k_add').onclick = () => { $('#k_id').value = ''; ['#k_title', '#k_content', '#k_tags', '#k_src'].forEach(s => $(s).value = ''); $('#k_pri').value = 0; $('#k_form').hidden = false; $('#k_bulkform').hidden = true; $('#k_dbform').hidden = true; $('#k_title').focus(); };
 $('#k_cancel').onclick = () => $('#k_form').hidden = true;
 $('#k_save').onclick = async () => {
   const body = { title: $('#k_title').value, content: $('#k_content').value, tags: $('#k_tags').value, source: $('#k_src').value, priority: +$('#k_pri').value };
@@ -226,7 +242,7 @@ $('#k_rows').onclick = async e => {
     await api('/knowledge/' + del.dataset.del, { method: 'DELETE' }); toast('Deleted'); loadKnowledge(); loadProducts();
   }
 };
-$('#k_bulk').onclick = () => { $('#k_bulkform').hidden = false; $('#k_form').hidden = true; $('#k_bulktext').focus(); };
+$('#k_bulk').onclick = () => { $('#k_bulkform').hidden = false; $('#k_form').hidden = true; $('#k_dbform').hidden = true; $('#k_bulktext').focus(); };
 $('#k_bulkcancel').onclick = () => $('#k_bulkform').hidden = true;
 $('#k_bulksave').onclick = async () => {
   const txt = $('#k_bulktext').value.trim(); if (!txt) return;
@@ -246,18 +262,59 @@ $('#k_bulksave').onclick = async () => {
   catch (e) { toast(e.message, 4000); }
 };
 
-// ---- test ----
-$('#t_go').onclick = async () => {
-  const q = $('#t_q').value.trim(); if (!q) return;
-  $('#t_ans').textContent = 'Thinking…'; $('#t_used').textContent = '…'; $('#t_go').disabled = true;
+// ---- import from database ----
+let dbConn = null, dbTables = [];
+function closeDb() { dbConn = null; dbTables = []; $('#db_pass').value = ''; $('#db_tables').innerHTML = ''; $('#db_msg').textContent = ''; $('#db_actions').hidden = true; $('#k_dbform').hidden = true; }
+$('#k_db').onclick = () => { $('#k_dbform').hidden = false; $('#k_form').hidden = true; $('#k_bulkform').hidden = true; $('#db_host').focus(); };
+$('#db_cancel').onclick = closeDb;
+$('#db_connect').onclick = async () => {
+  const c = { host: $('#db_host').value.trim(), port: +$('#db_port').value || 3306, database: $('#db_name').value.trim(), user: $('#db_user').value.trim(), password: $('#db_pass').value, tls: $('#db_tls').checked };
+  $('#db_connect').disabled = true; $('#db_connect').textContent = 'Connecting…';
   try {
-    const r = await api(`/products/${cur.slug}/test`, { method: 'POST', body: { message: q, context: $('#t_ctx').value } });
-    $('#t_ans').textContent = r.answer;
-    $('#t_used').innerHTML = (r.retrieved.map(k => `#${k.id} ${esc(k.title)} ${k.pinned ? '<span class="pill">always</span>' : '(score ' + k.score.toFixed(2) + ')'}`).join('<br>') || '<b style="color:var(--bad)">No matching knowledge — add some for this topic.</b>')
-      + `<br><small>${esc(r.provider)} · ${esc(r.model)} · ${r.latencyMs} ms</small>`;
-  } catch (e) { $('#t_ans').textContent = 'Error: ' + e.message; $('#t_used').textContent = ''; }
-  $('#t_go').disabled = false;
+    dbTables = (await api('/import/db/tables', { method: 'POST', body: c })).tables; dbConn = c;
+    $('#db_tables').innerHTML = `<h3>Choose tables and columns</h3><p style="color:var(--bad)">Everything you import can appear in public answers. Do not import personal data.</p>`
+      + (dbTables.map((t, i) => `<details class="card" style="padding:8px 12px;margin-bottom:6px"><summary><label style="display:inline;color:var(--text)"><input type="checkbox" data-dbt="${i}" style="width:auto" ${t.selected ? 'checked' : ''}> <b>${esc(t.name)}</b></label> <small style="color:var(--muted)">about ${t.rows} rows${t.links.length ? ' · links to ' + esc([...new Set(t.links.map(l => l.table))].join(', ')) : ''}</small>${t.people ? ' <span class="pill off">may hold personal data</span>' : ''}</summary>
+        ${t.columns.map(c => `<label style="display:inline-block;margin-right:14px"><input type="checkbox" data-dbc="${i}" value="${esc(c.name)}" style="width:auto" ${c.selected ? 'checked' : ''}> ${esc(c.name)}${c.personal ? ' <span class="pill off">personal</span>' : ''}</label>`).join('')}
+        ${t.hidden.length ? `<br><small style="color:var(--muted)">Never imported: ${esc(t.hidden.join(', '))}</small>` : ''}</details>`).join('') || '<p>No tables found.</p>');
+    $('#db_actions').hidden = !dbTables.length;
+  } catch (e) { toast(e.message, 6000); }
+  $('#db_connect').disabled = false; $('#db_connect').textContent = 'Connect';
 };
+$('#db_import').onclick = async () => {
+  const tables = [...document.querySelectorAll('[data-dbt]:checked')].map(b => ({ name: dbTables[b.dataset.dbt].name, columns: [...document.querySelectorAll(`[data-dbc="${b.dataset.dbt}"]:checked`)].map(c => c.value) }));
+  if (!tables.length) return toast('Choose at least one table');
+  $('#db_import').disabled = true; $('#db_msg').textContent = 'Importing…';
+  try {
+    const r = await api(`/products/${cur.slug}/import/db`, { method: 'POST', body: { connection: dbConn, tables } });
+    const cut = r.tables.filter(t => t.truncated).map(t => t.name);
+    closeDb(); loadKnowledge(); loadProducts();
+    toast(`${r.created} added, ${r.updated} updated, ${r.removed} removed, ${r.unchanged} unchanged${cut.length ? `. Only the first rows were read from: ${cut.join(', ')}` : ''}`, 9000);
+  } catch (e) { $('#db_msg').textContent = ''; toast(e.message, 6000); }
+  $('#db_import').disabled = false;
+};
+
+// ---- graph ----
+async function loadGraph() {
+  const g = await api(`/products/${cur.slug}/graph`);
+  $('#g_stats').innerHTML = `<div><b>${g.rows}</b>rows</div><div><b>${g.topics}</b>topics</div><div><b>${g.links}</b>topic links</div><div><b>${g.edges}</b>row links</div><div><b>${g.meaning.enabled ? `${g.meaning.ready} / ${g.meaning.rows}` : 'off'}</b>search by meaning</div>`;
+  $('#g_rows').innerHTML = g.top.map(t => `<tr><td><span class="pill">${esc(t.name)}</span></td><td>${t.rows}</td><td class="prev">${t.sample.map(k => esc(k.title)).join(' · ')}${t.rows > t.sample.length ? ' …' : ''}</td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--muted)">No knowledge yet.</td></tr>';
+}
+$('#g_rebuild').onclick = async () => { try { const r = await api(`/products/${cur.slug}/graph/rebuild`, { method: 'POST' }); toast(`${r.rows} rows indexed`); loadGraph(); } catch (e) { toast(e.message, 4000); } };
+
+// ---- test ----
+async function runTest(contextOnly) {
+  const q = $('#t_q').value.trim(); if (!q) return;
+  $('#t_ans').textContent = contextOnly ? '(AI not called)' : 'Thinking…'; $('#t_used').textContent = '…'; $('#t_go').disabled = $('#t_ctxonly').disabled = true;
+  try {
+    const r = await api(`/products/${cur.slug}/test`, { method: 'POST', body: { message: q, context: $('#t_ctx').value, contextOnly } });
+    if (!contextOnly) $('#t_ans').textContent = r.answer;
+    $('#t_used').innerHTML = (r.retrieved.map(k => `<details><summary>#${k.id} ${esc(k.title)} <span class="pill">${esc(k.via)}</span> ${k.score ? '(score ' + k.score.toFixed(2) + ')' : ''} · ${k.content.length} chars</summary><div class="ans">${esc(k.content)}</div></details>`).join('') || '<b style="color:var(--bad)">No matching knowledge — add some for this topic.</b>')
+      + `<small>Sent ${r.contextChars.toLocaleString()} of ${r.knowledgeChars.toLocaleString()} knowledge characters${contextOnly ? '' : ` · about ${r.promptTokens} + ${r.completionTokens} tokens · ${esc(r.provider)} · ${esc(r.model)} · ${r.latencyMs} ms`}</small>`;
+  } catch (e) { $('#t_ans').textContent = 'Error: ' + e.message; $('#t_used').textContent = ''; }
+  $('#t_go').disabled = $('#t_ctxonly').disabled = false;
+}
+$('#t_go').onclick = () => runTest(false);
+$('#t_ctxonly').onclick = () => runTest(true);
 $('#t_q').onkeydown = e => { if (e.key === 'Enter') $('#t_go').click(); };
 
 // ---- questions ----
